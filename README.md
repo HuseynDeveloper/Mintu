@@ -2,7 +2,7 @@
 
 > A lightweight living desktop pet and Dynamic Island companion for Windows and macOS, built with Tauri 2, Rust, and TypeScript. Pure pet companion, zero AI, 100% private, and sub-1% idle CPU.
 
-[![Version](https://img.shields.io/badge/version-0.2.4-10B981.svg)](https://github.com/HuseynDeveloper/Mintu/releases/tag/v0.2.4)
+[![Version](https://img.shields.io/badge/version-0.2.5-10B981.svg)](https://github.com/HuseynDeveloper/Mintu/releases/tag/v0.2.5)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB.svg)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-2021-DEA584.svg)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue.svg)](https://github.com/HuseynDeveloper/Mintu/releases)
