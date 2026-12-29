@@ -2,7 +2,7 @@
 
 > A lightweight living desktop pet and Dynamic Island companion for Windows and macOS, built with Tauri 2, Rust, and TypeScript. Pure pet companion, zero AI, 100% private, and sub-1% idle CPU.
 
-[![Version](https://img.shields.io/badge/version-0.2.5-10B981.svg)](https://github.com/HuseynDeveloper/Mintu/releases/tag/v0.2.5)
+[![Version](https://img.shields.io/badge/version-0.2.6-10B981.svg)](https://github.com/HuseynDeveloper/Mintu/releases/tag/v0.2.6)
 [![Tauri](https://img.shields.io/badge/Tauri-v2-24C8DB.svg)](https://tauri.app)
 [![Rust](https://img.shields.io/badge/Rust-2021-DEA584.svg)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue.svg)](https://github.com/HuseynDeveloper/Mintu/releases)
@@ -80,14 +80,14 @@ Mintu Architecture (Zero AI, Ultra-Lightweight)
 
 ## Installation & Downloads
 
-Pre-compiled binary releases are available on the [GitHub Releases page](https://github.com/HuseynDeveloper/Mintu/releases/tag/v0.2.4):
+Pre-compiled binary releases are available on the [GitHub Releases page](https://github.com/HuseynDeveloper/Mintu/releases/tag/v0.2.6):
 
 | Platform | Installer | Architecture | Notes |
 |---|---|---|---|
-| Windows | `Mintu_0.2.4_x64-setup.exe` | 64-bit Windows 10 / 11 | Complete NSIS installer with desktop & start menu shortcuts |
+| Windows | `Mintu_0.2.6_x64-setup.exe` | 64-bit Windows 10 / 11 | Complete NSIS installer with desktop & start menu shortcuts |
 | Windows Portable | `mintu.exe` | 64-bit Windows 10 / 11 | Single standalone executable (no installation required) |
-| macOS (Apple Silicon) | `Mintu_0.2.4_aarch64.dmg` | macOS 11.0+ (M1, M2, M3, M4) | Standard drag-and-drop DMG for modern Mac |
-| macOS (Intel) | `Mintu_0.2.4_x64.dmg` | macOS 10.15+ (Intel Core) | Standard drag-and-drop DMG for Intel Mac |
+| macOS (Apple Silicon) | `Mintu_0.2.6_aarch64.dmg` | macOS 11.0+ (M1, M2, M3, M4) | Standard drag-and-drop DMG for modern Mac |
+| macOS (Intel) | `Mintu_0.2.6_x64.dmg` | macOS 10.15+ (Intel Core) | Standard drag-and-drop DMG for Intel Mac |
 | macOS Application | `Mintu.app.tar.gz` | Universal macOS | Standalone compressed application bundle |
 
 ---
