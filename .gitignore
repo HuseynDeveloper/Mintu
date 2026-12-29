@@ -29,10 +29,13 @@ target
 D:/mintu-target
 
 # Executables and binary artifacts (belong in GitHub Releases, not source control)
+release-packages/
 *.exe
 !src-tauri/binaries/llama/*.exe
 *.dll
 !src-tauri/binaries/llama/*.dll
+*.msi
+*.msix
 *.crx
 *.pem
 *.zip

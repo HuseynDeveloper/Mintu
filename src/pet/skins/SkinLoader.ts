@@ -193,6 +193,7 @@ export const SKIN_PRESETS: SkinMetadata[] = [
 ];
 
 const SKIN_STORAGE_KEY = "mintu_selected_skin";
+const CUSTOM_PNG_SKIN_KEY = "mintu_custom_skin_png";
 
 export class SkinLoader {
   private currentSkin: SkinMetadata = DEFAULT_MINTU_SKIN;
@@ -257,6 +258,55 @@ export class SkinLoader {
 
   loadFromJson(json: SkinMetadata): void {
     this.applySkin(json, true);
+  }
+
+  getCustomSkinPng(): string | null {
+    if (typeof localStorage === "undefined") return null;
+    try {
+      const raw = localStorage.getItem(CUSTOM_PNG_SKIN_KEY);
+      return raw && raw.startsWith("data:image/") ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+
+  setCustomSkinPng(dataUrl: string | null): void {
+    if (typeof localStorage === "undefined") return;
+    try {
+      if (dataUrl && dataUrl.startsWith("data:image/")) {
+        localStorage.setItem(CUSTOM_PNG_SKIN_KEY, dataUrl);
+      } else {
+        localStorage.removeItem(CUSTOM_PNG_SKIN_KEY);
+      }
+    } catch {}
+  }
+
+  /** Resizes an uploaded image cleanly to 160x160 PNG data URL for crisp low-memory rendering. */
+  async compressImageToSkinPng(file: File): Promise<string | null> {
+    if (typeof document === "undefined") return null;
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 160;
+          canvas.height = 160;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(null);
+          ctx.clearRect(0, 0, 160, 160);
+          const scale = Math.min(132 / Math.max(1, img.width), 132 / Math.max(1, img.height));
+          const dw = img.width * scale;
+          const dh = img.height * scale;
+          ctx.drawImage(img, (160 - dw) / 2, (160 - dh) / 2 + 4, dw, dh);
+          resolve(canvas.toDataURL("image/png"));
+        };
+        img.onerror = () => resolve(null);
+        img.src = String(reader.result || "");
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
   }
 }
 

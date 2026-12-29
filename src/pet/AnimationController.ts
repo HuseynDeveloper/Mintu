@@ -5,23 +5,25 @@
  * and spring follow-through for ears and tail.
  */
 
-import { PetPose, PetState, StateContext, PetAccessory } from "./types";
-import { Spring1D, SpringPresets } from "./physics/Spring";
-import { IdleState } from "./states/idle";
-import { WalkState } from "./states/walk";
-import { SleepState } from "./states/sleep";
-import { WakeState } from "./states/wake";
-import { ThinkState } from "./states/think";
-import { TalkState } from "./states/talk";
-import { HappyState } from "./states/happy";
-import { CuriousState } from "./states/curious";
-import { AlertState } from "./states/alert";
-import { DraggedState } from "./states/dragged";
-import { LandingState } from "./states/landing";
-import { PeekState } from "./states/peek";
-import { NotifyReactState } from "./states/notifyReact";
-import { DanceState } from "./states/dance";
-import { HeadphonesFocusState } from "./states/headphonesFocus";
+import type { PetPose, PetState, StateContext, PetAccessory } from "./types.ts";
+import { Spring1D, SpringPresets } from "./physics/Spring.ts";
+import { IdleState } from "./states/idle.ts";
+import { WalkState } from "./states/walk.ts";
+import { SleepState } from "./states/sleep.ts";
+import { WakeState } from "./states/wake.ts";
+import { ThinkState } from "./states/think.ts";
+import { TalkState } from "./states/talk.ts";
+import { HappyState } from "./states/happy.ts";
+import { CuriousState } from "./states/curious.ts";
+import { AlertState } from "./states/alert.ts";
+import { DraggedState } from "./states/dragged.ts";
+import { LandingState } from "./states/landing.ts";
+import { PeekState } from "./states/peek.ts";
+import { NotifyReactState } from "./states/notifyReact.ts";
+import { DanceState } from "./states/dance.ts";
+import { HeadphonesFocusState } from "./states/headphonesFocus.ts";
+import { TypingState } from "./states/typing.ts";
+import { PerchState } from "./states/perch.ts";
 
 export class AnimationController {
   private states = new Map<string, PetState>();
@@ -53,6 +55,7 @@ export class AnimationController {
   public dragVelocityX: number = 0;
   public dragVelocityY: number = 0;
   public impactVelocity: number = 0;
+  public audioBeatLevel: number = 0;
 
   private forcedAccessory: PetAccessory | null = null;
 
@@ -73,6 +76,8 @@ export class AnimationController {
     this.registerState(new NotifyReactState());
     this.registerState(new DanceState());
     this.registerState(new HeadphonesFocusState());
+    this.registerState(new TypingState());
+    this.registerState(new PerchState());
 
     this.currentState = this.states.get("idle")!;
     this.currentState.enter(0);
@@ -136,6 +141,7 @@ export class AnimationController {
       dragVelocityX: this.dragVelocityX,
       dragVelocityY: this.dragVelocityY,
       impactVelocity: this.impactVelocity,
+      audioBeatLevel: this.audioBeatLevel,
     };
 
     // 1. Compute target pose from current state
@@ -178,8 +184,9 @@ export class AnimationController {
     // 4. Apply Independent Micro-Animations
     this.applyMicroAnimations(finalPose, timeSec);
 
-    // 5. Override accessory if explicitly set
-    if (this.forcedAccessory) {
+    // 5. Override accessory if explicitly set with an active wardrobe item (not "none")
+    // Note: Do not erase typing state's laptop or typingLaptop!
+    if (this.forcedAccessory && this.forcedAccessory !== "none" && this.currentState.name !== "typing") {
       finalPose.accessory = this.forcedAccessory;
     }
 

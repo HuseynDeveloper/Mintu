@@ -1,6 +1,40 @@
 /**
- * Mintu Chrome Extension — Background Service Worker
+ * Mintu Chrome Extension — Background Service Worker (with Mintu Desktop Bridge Sync)
  */
+
+const MINTU_BRIDGE_URL = "http://127.0.0.1:47892/event";
+
+function notifyDesktop(payload) {
+  fetch(MINTU_BRIDGE_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).catch(() => {});
+}
+
+let tabDebounce = null;
+function pushTabCount() {
+  if (tabDebounce) clearTimeout(tabDebounce);
+  tabDebounce = setTimeout(async () => {
+    try {
+      const tabs = await chrome.tabs.query({ currentWindow: true });
+      notifyDesktop({ type: "tabs", count: tabs.length });
+    } catch {}
+  }, 600);
+}
+
+chrome.tabs?.onCreated?.addListener(pushTabCount);
+chrome.tabs?.onRemoved?.addListener(pushTabCount);
+chrome.tabs?.onUpdated?.addListener((_id, changeInfo, tab) => {
+  if (typeof changeInfo.audible === "boolean") {
+    notifyDesktop({
+      type: "video",
+      title: tab?.title || "",
+      url: tab?.url || "",
+      playing: changeInfo.audible,
+    });
+  }
+});
 
 // Enable side panel opening on extension icon click
 chrome.sidePanel
@@ -20,10 +54,25 @@ chrome.runtime.onInstalled.addListener(() => {
     title: "Mintu: Summarize this page",
     contexts: ["page"],
   });
+
+  chrome.contextMenus.create({
+    id: "mintu-send-to-island",
+    title: "Send link to Mintu Desktop Shelf",
+    contexts: ["page", "link"],
+  });
 });
 
 // Handle Context Menu clicks
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === "mintu-send-to-island") {
+    notifyDesktop({
+      type: "link",
+      url: info.linkUrl || info.pageUrl || tab?.url || "",
+      title: tab?.title || "Chrome Link",
+    });
+    return;
+  }
+
   if (!tab || !tab.id) return;
 
   try {
@@ -50,8 +99,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
-// Handle messages sent from content script (e.g. selection pill or floating pet bubble)
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+// Handle messages sent from content script
+chrome.runtime.onMessage.addListener((message, sender) => {
   if (message && message.type === "mintu:context-action") {
     if (sender && sender.tab && sender.tab.id) {
       chrome.sidePanel.open({ tabId: sender.tab.id }).then(() => {

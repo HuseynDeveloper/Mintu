@@ -24,6 +24,12 @@ import { soundEngine } from "./core/SoundEngine";
 import { wellnessManager } from "./productivity/WellnessManager";
 import { dailyRecapManager } from "./productivity/DailyRecap";
 import { i18n } from "./core/i18n";
+import { quickLauncher } from "./modules/launcher/QuickLauncher";
+import { typingStreakTracker } from "./pet/TypingStreakTracker";
+import { flappyMintu } from "./modules/minigame/FlappyMintu";
+import { TopEdgeGlow } from "./effects/TopEdgeGlow";
+import { MiniBuddy, MiniBuddyType } from "./pet/MiniBuddy";
+import type { WeatherSnapshot } from "./core/WeatherService";
 
 export type PetLocation =
   | "inIsland"
@@ -76,12 +82,37 @@ class MintuApp {
   private chaseTargetPos: { x: number; y: number } | null = null;
   private chasePollTimer: number | null = null;
   private chaseCelebrateUntil: number = 0;
+  private laserDotEl: HTMLElement | null = null;
 
   // Catch Falling Star Desktop Toy
   private starEl: HTMLElement | null = null;
   private starPos: { x: number; y: number; vy: number; phase: number } | null = null;
+
+  // Desktop Physics Toys (Bouncing Ball & Toss Snack)
+  private ballEl: HTMLElement | null = null;
+  private ballPos: { x: number; y: number; vx: number; vy: number; rot: number; expiresAt: number } | null = null;
+  private snackEl: HTMLElement | null = null;
+  private snackPos: { x: number; y: number; vx: number; vy: number } | null = null;
+
+  // Global Cursor Eyes & Window Context Perching
+  private lastContextAccessory: string | null = null;
+  private currentWeatherSnap: WeatherSnapshot | null = null;
+  private studyBuddyActive: boolean = false;
+  private micActive: boolean = false;
+  private batteryLowActive: boolean = false;
+  private lastChargingState: boolean | null = null;
+  private lastLowBatNotifyAt: number = 0;
+  private lastTabQuipAt: number = 0;
+  private transientAccessoryOverride: { acc: string; until: number } | null = null;
   private fullscreenAutoHide: boolean = true;
   private isFullscreenActive: boolean = false;
+
+  // v0.2.6 Top Edge Glow, 2nd Mini Buddy & Paper Plane Toy
+  private topEdgeGlow: TopEdgeGlow;
+  private freeMiniBuddy: MiniBuddy;
+  private islandMiniBuddy: MiniBuddy;
+  private planeEl: HTMLElement | null = null;
+  private planePos: { x: number; y: number; vx: number; vy: number; phase: number; expiresAt: number } | null = null;
 
   private computeGroundY(areaHeight?: number, scale?: number): number {
     const vh = window.innerHeight;
@@ -102,8 +133,14 @@ class MintuApp {
     this.islandBehaviorScheduler = new BehaviorScheduler(this.islandAnimController, false);
 
     const islandViewport = document.getElementById("island-viewport")!;
+    this.topEdgeGlow = new TopEdgeGlow();
+    islandViewport.appendChild(this.topEdgeGlow.el);
     islandViewport.appendChild(this.islandController.ambientGlowEl);
+    islandViewport.appendChild(this.islandController.musicParticles.canvas);
     islandViewport.appendChild(this.islandController.el);
+
+    this.islandMiniBuddy = new MiniBuddy(true);
+    this.islandController.el.querySelector(".idle-content-row")?.appendChild(this.islandMiniBuddy.el);
 
     // ==========================================
     // 2. Initialize Free Desktop Pet & Physics
@@ -115,6 +152,9 @@ class MintuApp {
     const freePetEl = this.freePetRenderer.container;
     freePetEl.style.display = "none"; // Initially hidden inside island
     freeViewport.appendChild(freePetEl);
+
+    this.freeMiniBuddy = new MiniBuddy(false);
+    freeViewport.appendChild(this.freeMiniBuddy.el);
 
     // Speech bubble
     this.speechBubble = new SpeechBubble();
@@ -129,6 +169,10 @@ class MintuApp {
       gravity: 1900,
       bounce: 0.35,
       onLand: (impact) => {
+        if (this.freePhysics.attachedPlatform && this.freePhysics.perchSitting) {
+          this.freeAnimController.setState("perch", 0.16);
+          return;
+        }
         if (impact > 120) {
           this.freeAnimController.impactVelocity = impact;
           this.freeAnimController.setState("landing", 0.12);
@@ -141,7 +185,7 @@ class MintuApp {
           if (!this.hasShownLandingHint) {
             this.hasShownLandingHint = true;
             this.speechBubble.say(
-              "Masaustundəyəm! Qayitmaq ucun ustumə 2 dəfə bas, bos adaya bas və ya Ctrl+Alt+M",
+              i18n.t().petHub.landingHint,
               5500
             );
             this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
@@ -240,6 +284,24 @@ class MintuApp {
       this.debugPanel.setDevPanelEnabled(enabled);
     });
 
+    eventBus.on("hit:register-element", (targetEl: HTMLElement) => {
+      if (targetEl) this.hitTester.register(targetEl);
+    });
+    eventBus.on("hit:unregister-element", (targetEl: HTMLElement) => {
+      if (targetEl) this.hitTester.unregister(targetEl);
+    });
+
+    // Guard against WebView2 sleep / idle throttling after 5+ minutes
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        this.lastTimeSec = performance.now() / 1000;
+        this.hitTester.update(true);
+      }
+    });
+    window.setInterval(() => {
+      this.hitTester.update();
+    }, 2000);
+
     // ==========================================
     // 5. Interactions, Bridge & Public API
     // ==========================================
@@ -254,12 +316,13 @@ class MintuApp {
       }
     }).catch(() => {});
 
-    // Milestone 8: Apply equipped accessory from wardrobe
-    const initialAccessory = xpManager.getEquippedAccessory();
-    if (initialAccessory && initialAccessory !== "none") {
-      this.islandAnimController.setAccessory(initialAccessory as any);
-      this.freeAnimController.setAccessory(initialAccessory as any);
+    // Milestone 8: Apply equipped accessory & custom PNG skin from wardrobe
+    const customPng = skinLoader.getCustomSkinPng();
+    if (customPng) {
+      this.islandPetRenderer.setCustomSkin(customPng);
+      this.freePetRenderer.setCustomSkin(customPng);
     }
+    this.resolveAndApplyContextualAccessory();
 
     // Start in clean compact Dynamic Island pill
     this.islandController.setState("idle");
@@ -334,6 +397,8 @@ class MintuApp {
   private finishEnteringIsland(): void {
     this.setChaseCursor(false);
     this.clearFallingStar();
+    this.clearPhysicsToys();
+    this.freePhysics.perchSitting = false;
     this.petLocation = "inIsland";
     activityManager.setMintuOutside(false);
 
@@ -508,7 +573,7 @@ class MintuApp {
         this.freeAnimController.setState("happy", 0.15);
         soundEngine.playCuteChirp("happy");
         xpManager.addXP(5, "Petted Mintu on desktop");
-        const lines = ["Hehe!", "Yaxşıyam!", "Musiqi aç, rəqs edək!", "İki dəfə bas, adaya qayıdım!"];
+        const lines = i18n.t().petHub.petClickLines;
         this.speechBubble.say(lines[Math.floor(Math.random() * lines.length)], 3200);
         this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
         return;
@@ -561,8 +626,17 @@ class MintuApp {
         this.toggleMode();
       } else if (action === "toggle-debug") {
         this.debugPanel.toggle();
+      } else if (action === "quick-launcher") {
+        quickLauncher.toggle();
+      } else if (action === "minigame") {
+        flappyMintu.open();
       }
     });
+
+    if (typeof window !== "undefined") {
+      (window as any).__mintu_typingTracker = typingStreakTracker;
+      (window as any).__mintu_flappy = flappyMintu;
+    }
 
     eventBus.on("app:toggle-mode", () => {
       this.toggleMode();
@@ -649,12 +723,199 @@ class MintuApp {
       this.spawnFallingStar();
     });
 
-    // Bongo-Cat Typing Pulse reaction (privacy-safe)
+    // Bouncing Ball, Paper Plane & Toss Snack Desktop Toys
+    eventBus.on("pet:throw-ball", () => {
+      this.spawnBouncingBall();
+    });
+    eventBus.on("pet:toss-snack", () => {
+      this.spawnTossSnack();
+    });
+    eventBus.on("pet:throw-plane", () => {
+      this.spawnPaperPlane();
+    });
+
+    // Window-Edge Perching command (#0)
+    eventBus.on("pet:perch-window", () => {
+      if (this.petLocation === "inIsland") {
+        this.leaveIsland();
+        window.setTimeout(() => {
+          if (this.freePhysics.hopOntoTopWindow(true)) {
+            this.freeAnimController.setState("curious", 0.12);
+          }
+        }, 120);
+      } else if (this.freePhysics.hopOntoTopWindow(true)) {
+        this.freeAnimController.setState("curious", 0.12);
+        soundEngine.playCuteChirp("happy");
+      }
+    });
+
+    // Custom PNG Skin & 2nd Mini Buddy Sync (#8)
+    eventBus.on("pet:custom-skin-changed", (dataUrl: string | null) => {
+      this.islandPetRenderer.setCustomSkin(dataUrl);
+      this.freePetRenderer.setCustomSkin(dataUrl);
+    });
+    eventBus.on("pet:buddy-changed", (buddy: MiniBuddyType) => {
+      this.freeMiniBuddy.setType(buddy);
+      this.islandMiniBuddy.setType(buddy);
+    });
+
+    // Subtle Top-Edge Glow (#15)
+    eventBus.on("settings:edge-glow-changed", (enabled: boolean) => {
+      this.topEdgeGlow.setEnabled(Boolean(enabled));
+    });
+    eventBus.on("top-glow", (p: { tone?: "mint" | "amber" | "sky" | "alert"; ms?: number }) => {
+      this.topEdgeGlow.pulse(p?.tone || "mint", p?.ms || 2200);
+    });
+
+    // Contextual Reactions: Weather (#1), Study Buddy (#3), Mic Guard (#10), Battery/Charger (#12), Chrome (#7)
+    eventBus.on("weather:updated", (snap: WeatherSnapshot | null) => {
+      this.currentWeatherSnap = snap;
+      this.resolveAndApplyContextualAccessory();
+    });
+    eventBus.on("timer:study-buddy", (active: boolean) => {
+      this.studyBuddyActive = Boolean(active);
+      this.resolveAndApplyContextualAccessory();
+    });
+    eventBus.on("pet:study-complete", () => {
+      this.setTransientAccessory("sparkles", 3500);
+      if (this.petLocation === "free") {
+        this.freeAnimController.setState("happy", 0.15);
+        if (this.freePhysics.isGrounded) {
+          this.freePhysics.vy = -320;
+          this.freePhysics.isGrounded = false;
+        }
+      }
+      soundEngine.playChime();
+    });
+    eventBus.on("privacy:state-changed", (priv: { mic_active: boolean; cam_active: boolean }) => {
+      const wasMic = this.micActive;
+      this.micActive = Boolean(priv?.mic_active);
+      if (!wasMic && this.micActive) {
+        this.topEdgeGlow.pulse("amber", 2400);
+        if (this.petLocation === "free") {
+          this.speechBubble.say(i18n.t().petHub.micGuardShhh, 3400);
+          this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+        }
+      }
+      this.resolveAndApplyContextualAccessory();
+    });
+    eventBus.on("power:state-changed", (st: { is_battery: boolean; battery_percent: number; is_charging: boolean }) => {
+      if (!st) return;
+      const pluggedNow = this.lastChargingState === false && st.is_charging;
+      this.lastChargingState = st.is_charging;
+      this.batteryLowActive = st.is_battery && !st.is_charging && st.battery_percent <= 20;
+      if (pluggedNow) {
+        this.setTransientAccessory("sparkles", 3200);
+        this.topEdgeGlow.pulse("mint", 2400);
+        soundEngine.playCuteChirp("level-up");
+        if (this.petLocation === "free") {
+          this.speechBubble.say(i18n.t().petHub.chargerPluggedMsg, 3200);
+          this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+        }
+      } else if (this.batteryLowActive && Date.now() - this.lastLowBatNotifyAt > 10 * 60 * 1000) {
+        this.lastLowBatNotifyAt = Date.now();
+        this.topEdgeGlow.pulse("alert", 2600);
+        if (this.petLocation === "free") {
+          this.speechBubble.say(i18n.t().petHub.batteryLowMsg, 3800);
+          this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+        }
+      }
+      this.resolveAndApplyContextualAccessory();
+    });
+    eventBus.on("chrome:ext-event", (ev: { type: string; count?: number; playing?: boolean }) => {
+      if (!ev) return;
+      if (ev.type === "tabs" && (ev.count || 0) >= 12 && Date.now() - this.lastTabQuipAt > 3 * 60 * 1000) {
+        this.lastTabQuipAt = Date.now();
+        if (this.petLocation === "inIsland") {
+          this.islandAnimController.setState("curious", 0.15);
+        } else {
+          this.freeAnimController.setState("curious", 0.15);
+          this.speechBubble.say(`${ev.count} tab!`, 2800);
+          this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+        }
+      } else if (ev.type === "link") {
+        this.setTransientAccessory("sparkles", 2400);
+      }
+    });
+
+    // Real WASAPI Beat sync to Pet dance
+    eventBus.on("audio:beat-level", ({ peak, bass }) => {
+      const lvl = Math.max(peak || 0, bass || 0);
+      this.islandAnimController.audioBeatLevel = lvl;
+      this.freeAnimController.audioBeatLevel = lvl;
+    });
+
+    // Global Desktop Cursor Eye Tracking (~9Hz, low CPU)
+    window.setInterval(async () => {
+      if (this.isPointerDown || this.isFullscreenActive) return;
+      const pos = await appBridge.getCursorPos();
+      if (!pos) return;
+      if (this.petLocation === "inIsland") {
+        const b = this.islandController.el.getBoundingClientRect();
+        const cx = b.left + 26;
+        const cy = b.top + b.height / 2;
+        this.islandAnimController.lookAt((pos[0] - cx) / 260, (pos[1] - cy) / 200);
+      } else if (this.petLocation === "free") {
+        this.freeAnimController.lookAt((pos[0] - this.freePhysics.x) / 260, (pos[1] - this.freePhysics.y) / 220);
+      }
+    }, 110);
+
+    // Active Window Context Reactions (Coding Glasses, Cinema Popcorn, Window Perch)
+    window.setInterval(async () => {
+      if (this.isFullscreenActive) return;
+      const winInfo = await appBridge.getActiveWindowInfo();
+      if (!winInfo) return;
+      const proc = (winInfo.process_name || "").toLowerCase();
+      const title = (winInfo.title || "").toLowerCase();
+
+      let contextAcc: string | null = null;
+      if (
+        proc.includes("code") ||
+        proc.includes("devenv") ||
+        proc.includes("cursor") ||
+        proc.includes("pycharm") ||
+        proc.includes("idea64") ||
+        proc.includes("webstorm")
+      ) {
+        contextAcc = "glasses";
+      } else if (
+        title.includes("youtube") ||
+        title.includes("netflix") ||
+        title.includes("twitch") ||
+        proc.includes("vlc") ||
+        proc.includes("potplayer")
+      ) {
+        contextAcc = "popcorn";
+      }
+
+      if (contextAcc !== this.lastContextAccessory) {
+        this.lastContextAccessory = contextAcc;
+        this.resolveAndApplyContextualAccessory();
+      }
+
+      // Auto-perch onto open app window occasionally in Free mode if walkOnWindows is active
+      if (
+        this.petLocation === "free" &&
+        this.freePhysics.walkOnWindows &&
+        this.freePhysics.isGrounded &&
+        !this.freePhysics.attachedPlatform &&
+        !this.isChasingCursor &&
+        !this.ballPos &&
+        !this.snackPos &&
+        !this.planePos &&
+        Math.random() < 0.32
+      ) {
+        if (this.freePhysics.hopOntoTopWindow(true)) {
+          this.freeAnimController.setState("happy", 0.15);
+        }
+      }
+    }, 2200);
+
+    // Real PC Typing reaction (OS-aware mini laptop & keyboard typing)
     appBridge.listenToEvent("typing-pulse", () => {
-      const target = this.petLocation === "inIsland" ? this.islandPetRenderer.container : this.freePetRenderer.container;
-      target.classList.remove("bongo-tap");
-      void target.offsetWidth;
-      target.classList.add("bongo-tap");
+      // Pet types in place: inside the Dynamic Island bar if docked, or on desktop if free
+      this.freeBehaviorScheduler.onTypingPulse();
+      this.islandBehaviorScheduler.onTypingPulse();
     });
 
     // Smart Fullscreen Auto-Hide (games / fullscreen videos)
@@ -701,14 +962,37 @@ class MintuApp {
       this.speechBubble.say(i18n.t().petHub.chaseStartedMsg, 3000);
       this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
 
+      if (!this.laserDotEl) {
+        this.laserDotEl = document.createElement("div");
+        this.laserDotEl.id = "mintu-laser-dot";
+        this.laserDotEl.style.position = "fixed";
+        this.laserDotEl.style.width = "14px";
+        this.laserDotEl.style.height = "14px";
+        this.laserDotEl.style.borderRadius = "50%";
+        this.laserDotEl.style.backgroundColor = "#ef4444";
+        this.laserDotEl.style.boxShadow = "0 0 10px #ef4444, 0 0 22px #dc2626, 0 0 35px #b91c1c";
+        this.laserDotEl.style.pointerEvents = "none";
+        this.laserDotEl.style.zIndex = "99998";
+        this.laserDotEl.style.transform = "translate(-50%, -50%)";
+        document.body.appendChild(this.laserDotEl);
+      }
+      this.laserDotEl.style.display = "block";
+
       this.chasePollTimer = window.setInterval(async () => {
         if (!this.isChasingCursor || this.petLocation !== "free") return;
         const pos = await appBridge.getCursorPos();
         if (pos) {
           this.chaseTargetPos = { x: pos[0], y: pos[1] };
+          if (this.laserDotEl) {
+            this.laserDotEl.style.left = `${pos[0]}px`;
+            this.laserDotEl.style.top = `${pos[1]}px`;
+          }
         }
-      }, 55);
+      }, 50);
     } else {
+      if (this.laserDotEl) {
+        this.laserDotEl.style.display = "none";
+      }
       this.chaseTargetPos = null;
       this.freeBehaviorScheduler.setEnabled(true);
       if (this.petLocation === "free") {
@@ -742,6 +1026,148 @@ class MintuApp {
       this.starEl = null;
     }
     this.starPos = null;
+  }
+
+  private clearPhysicsToys(): void {
+    if (this.ballEl) {
+      this.ballEl.remove();
+      this.ballEl = null;
+    }
+    this.ballPos = null;
+    if (this.snackEl) {
+      this.snackEl.remove();
+      this.snackEl = null;
+    }
+    this.snackPos = null;
+    if (this.planeEl) {
+      this.planeEl.remove();
+      this.planeEl = null;
+    }
+    this.planePos = null;
+  }
+
+  private setTransientAccessory(acc: string, durationMs: number): void {
+    this.transientAccessoryOverride = { acc, until: Date.now() + durationMs };
+    this.resolveAndApplyContextualAccessory();
+    window.setTimeout(() => {
+      if (this.transientAccessoryOverride && Date.now() >= this.transientAccessoryOverride.until) {
+        this.transientAccessoryOverride = null;
+        this.resolveAndApplyContextualAccessory();
+      }
+    }, durationMs + 40);
+  }
+
+  private resolveAndApplyContextualAccessory(): void {
+    let targetAcc = "none";
+    const equipped = xpManager.getEquippedAccessory();
+    if (this.transientAccessoryOverride && Date.now() < this.transientAccessoryOverride.until) {
+      targetAcc = this.transientAccessoryOverride.acc;
+    } else if (this.micActive) {
+      targetAcc = "shhh";
+    } else if (this.batteryLowActive) {
+      targetAcc = "battery_low";
+    } else if (this.studyBuddyActive) {
+      targetAcc = "study_buddy";
+    } else if (equipped && equipped !== "none") {
+      targetAcc = equipped;
+    } else if (this.lastContextAccessory) {
+      targetAcc = this.lastContextAccessory;
+    } else if (this.currentWeatherSnap) {
+      const c = this.currentWeatherSnap.condition;
+      if (c === "rain" || c === "storm") targetAcc = "umbrella";
+      else if (c === "snow" || this.currentWeatherSnap.tempC <= 6) targetAcc = "scarf";
+    }
+    if (targetAcc === "none") {
+      const hr = new Date().getHours();
+      if (hr >= 22 || hr < 6) targetAcc = "nightcap";
+    }
+
+    this.islandAnimController.setAccessory(targetAcc as any);
+    this.freeAnimController.setAccessory(targetAcc as any);
+  }
+
+  private spawnPaperPlane(): void {
+    if (this.petLocation === "inIsland") {
+      this.leaveIsland();
+    }
+    this.clearFallingStar();
+    this.clearPhysicsToys();
+    const freeViewport = document.getElementById("free-viewport");
+    if (!freeViewport) return;
+
+    const plane = document.createElement("div");
+    plane.className = "mintu-toy-plane";
+    plane.innerHTML = `<svg width="30" height="24" viewBox="0 0 24 24" fill="#34d399" stroke="#ecfdf5" stroke-width="1.4" stroke-linejoin="round"><polygon points="2 12 22 3 15 21 11 14 2 12"></polygon></svg>`;
+    freeViewport.appendChild(plane);
+
+    const dir = Math.random() > 0.5 ? 1 : -1;
+    const startX = dir > 0 ? 60 : window.innerWidth - 90;
+    this.planeEl = plane;
+    this.planePos = {
+      x: startX,
+      y: Math.max(95, window.innerHeight * 0.32),
+      vx: dir * 245,
+      vy: 26,
+      phase: 0,
+      expiresAt: performance.now() / 1000 + 18,
+    };
+    soundEngine.playCuteChirp("happy");
+    this.speechBubble.say("Təyyarəni tut!", 2200);
+    this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+  }
+
+  private spawnBouncingBall(): void {
+    if (this.petLocation === "inIsland") {
+      this.leaveIsland();
+    }
+    this.clearFallingStar();
+    this.clearPhysicsToys();
+    const freeViewport = document.getElementById("free-viewport");
+    if (!freeViewport) return;
+
+    const isGold = xpManager.isShopItemUnlocked("toy_golden_ball");
+    const ball = document.createElement("div");
+    ball.className = `mintu-toy-ball ${isGold ? "gold" : ""}`;
+    freeViewport.appendChild(ball);
+
+    const startX = Math.max(100, Math.min(window.innerWidth - 100, window.innerWidth * 0.5 + (Math.random() - 0.5) * 280));
+    this.ballEl = ball;
+    this.ballPos = {
+      x: startX,
+      y: 85,
+      vx: (Math.random() > 0.5 ? 1 : -1) * (240 + Math.random() * 140),
+      vy: -120,
+      rot: 0,
+      expiresAt: performance.now() / 1000 + 20,
+    };
+    soundEngine.playCuteChirp("happy");
+    this.speechBubble.say("Topu tut!", 2200);
+    this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+  }
+
+  private spawnTossSnack(): void {
+    if (this.petLocation === "inIsland") {
+      this.leaveIsland();
+    }
+    this.clearFallingStar();
+    this.clearPhysicsToys();
+    const freeViewport = document.getElementById("free-viewport");
+    if (!freeViewport) return;
+
+    const snack = document.createElement("div");
+    snack.className = "mintu-toy-snack";
+    snack.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" fill="#d97706" stroke="#fef3c7" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1.3" fill="#451a03"/><circle cx="14.5" cy="9.5" r="1.2" fill="#451a03"/><circle cx="11.5" cy="14.5" r="1.4" fill="#451a03"/></svg>`;
+    freeViewport.appendChild(snack);
+
+    const startX = Math.max(120, Math.min(window.innerWidth - 120, this.freePhysics.x + (Math.random() > 0.5 ? 190 : -190)));
+    this.snackEl = snack;
+    this.snackPos = {
+      x: startX,
+      y: Math.max(90, this.freePhysics.y - 260),
+      vx: (this.freePhysics.x - startX) * 0.45,
+      vy: -260,
+    };
+    soundEngine.playCuteChirp("click");
   }
 
   async setMode(mode: "island" | "free"): Promise<void> {
@@ -821,6 +1247,10 @@ class MintuApp {
     // 1. Update island liquid spring morphing
     this.islandController.update(dtSec);
 
+    if (this.petLocation !== "free") {
+      this.freeMiniBuddy.update(dtSec, nowSec, this.freePhysics.x, this.freePhysics.y, false);
+    }
+
     const freePetEl = this.freePetRenderer.container;
 
     // 2. State Machine Rendering Dispatch
@@ -881,6 +1311,127 @@ class MintuApp {
           this.speechBubble.say(`+10 XP! (${total})`, 2600);
           this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
         }
+      } else if (this.ballPos && this.ballEl) {
+        if (nowSec >= this.ballPos.expiresAt) {
+          this.clearPhysicsToys();
+        } else {
+          const groundBallY = window.innerHeight - 46;
+          this.ballPos.vy += 1450 * dtSec;
+          this.ballPos.x += this.ballPos.vx * dtSec;
+          this.ballPos.y += this.ballPos.vy * dtSec;
+          this.ballPos.rot += this.ballPos.vx * dtSec * 1.4;
+
+          if (this.ballPos.x < 24) {
+            this.ballPos.x = 24;
+            this.ballPos.vx = Math.abs(this.ballPos.vx) * 0.92;
+          } else if (this.ballPos.x > window.innerWidth - 34) {
+            this.ballPos.x = window.innerWidth - 34;
+            this.ballPos.vx = -Math.abs(this.ballPos.vx) * 0.92;
+          }
+          if (this.ballPos.y >= groundBallY) {
+            this.ballPos.y = groundBallY;
+            this.ballPos.vy = -Math.max(240, Math.abs(this.ballPos.vy) * 0.84);
+            this.ballPos.vx *= 0.96;
+          }
+          this.ballEl.style.transform = `translate3d(${this.ballPos.x.toFixed(1)}px, ${this.ballPos.y.toFixed(1)}px, 0) rotate(${this.ballPos.rot.toFixed(0)}deg)`;
+
+          // Mintu sprints after ball & kicks it up!
+          const bdx = this.ballPos.x - (this.freePhysics.x + 60);
+          const bdy = this.ballPos.y - (this.freePhysics.y + 60);
+          this.freeAnimController.lookAt(bdx / 120, bdy / 120);
+          if (Math.abs(bdx) > 34) {
+            this.freePhysics.walkDirection = bdx >= 0 ? 1 : -1;
+            this.freePhysics.vx = this.freePhysics.walkDirection * 240;
+            if (this.freeAnimController.getStateName() !== "walk") {
+              this.freeAnimController.setState("walk", 0.1);
+            }
+          } else {
+            this.freePhysics.vx = 0;
+          }
+          if (Math.hypot(bdx, bdy) < 62) {
+            this.ballPos.vy = -660;
+            this.ballPos.vx = (this.freePhysics.walkDirection || 1) * (280 + Math.random() * 140);
+            soundEngine.playCuteChirp("happy");
+            this.freeAnimController.setState("happy", 0.1);
+            xpManager.addXP(3, "Topa zərbə");
+            xpManager.advanceQuest("quest_play", 1);
+          }
+        }
+      } else if (this.snackPos && this.snackEl) {
+        const groundSnackY = window.innerHeight - 52;
+        this.snackPos.vy += 1200 * dtSec;
+        this.snackPos.x = Math.max(30, Math.min(window.innerWidth - 40, this.snackPos.x + this.snackPos.vx * dtSec));
+        this.snackPos.y = Math.min(groundSnackY, this.snackPos.y + this.snackPos.vy * dtSec);
+        this.snackEl.style.transform = `translate3d(${this.snackPos.x.toFixed(1)}px, ${this.snackPos.y.toFixed(1)}px, 0)`;
+
+        const fdx = this.snackPos.x - (this.freePhysics.x + 55);
+        const fdy = this.snackPos.y - (this.freePhysics.y + 55);
+        this.freeAnimController.lookAt(fdx / 120, fdy / 120);
+        if (Math.abs(fdx) > 30) {
+          this.freePhysics.walkDirection = fdx >= 0 ? 1 : -1;
+          this.freePhysics.vx = this.freePhysics.walkDirection * 225;
+          if (this.freeAnimController.getStateName() !== "walk") {
+            this.freeAnimController.setState("walk", 0.1);
+          }
+        } else if (fdy < -30 && this.freePhysics.isGrounded) {
+          this.freePhysics.vy = -440;
+          this.freePhysics.isGrounded = false;
+        }
+        if (Math.hypot(fdx, fdy) < 58 || this.snackPos.y >= groundSnackY) {
+          this.clearPhysicsToys();
+          xpManager.addXP(8, "Havada peçenye tutdu");
+          xpManager.advanceQuest("quest_play", 1);
+          soundEngine.playCuteChirp("level-up");
+          this.freeAnimController.setState("happy", 0.1);
+          this.speechBubble.say("Nuş olsun! +8 XP", 2400);
+          this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+        }
+      } else if (this.planePos && this.planeEl) {
+        if (nowSec >= this.planePos.expiresAt) {
+          this.clearPhysicsToys();
+        } else {
+          this.planePos.phase += dtSec * 3.4;
+          this.planePos.x += this.planePos.vx * dtSec;
+          this.planePos.y = Math.min(
+            window.innerHeight - 130,
+            this.planePos.y + this.planePos.vy * dtSec + Math.sin(this.planePos.phase) * 42 * dtSec
+          );
+          if (this.planePos.x < 30) {
+            this.planePos.x = 30;
+            this.planePos.vx = Math.abs(this.planePos.vx);
+          } else if (this.planePos.x > window.innerWidth - 60) {
+            this.planePos.x = window.innerWidth - 60;
+            this.planePos.vx = -Math.abs(this.planePos.vx);
+          }
+          const tiltDeg = (this.planePos.vx > 0 ? 1 : -1) * Math.sin(this.planePos.phase) * 14;
+          const flipX = this.planePos.vx >= 0 ? 1 : -1;
+          this.planeEl.style.transform = `translate3d(${this.planePos.x.toFixed(1)}px, ${this.planePos.y.toFixed(1)}px, 0) scaleX(${flipX}) rotate(${tiltDeg.toFixed(1)}deg)`;
+
+          const pdx = this.planePos.x - (this.freePhysics.x + 56);
+          const pdy = this.planePos.y - (this.freePhysics.y + 44);
+          this.freeAnimController.lookAt(pdx / 120, pdy / 120);
+          if (Math.abs(pdx) > 36) {
+            this.freePhysics.walkDirection = pdx >= 0 ? 1 : -1;
+            this.freePhysics.vx = this.freePhysics.walkDirection * 255;
+            if (this.freeAnimController.getStateName() !== "walk") {
+              this.freeAnimController.setState("walk", 0.1);
+            }
+          } else if (pdy < -36 && this.freePhysics.isGrounded) {
+            this.freePhysics.vy = -520;
+            this.freePhysics.isGrounded = false;
+          }
+          if (Math.hypot(pdx, pdy) < 62) {
+            this.clearPhysicsToys();
+            xpManager.addXP(10, "Kağız təyyarə tutdu");
+            xpManager.addCoins(5);
+            xpManager.advanceQuest("quest_play", 1);
+            soundEngine.playCuteChirp("level-up");
+            this.topEdgeGlow.pulse("mint", 1800);
+            this.freeAnimController.setState("happy", 0.1);
+            this.speechBubble.say("+10 XP! +5 Coin", 2400);
+            this.speechBubble.updatePosition(this.freePhysics.x, this.freePhysics.y);
+          }
+        }
       } else if (this.isChasingCursor && this.chaseTargetPos) {
         const dx = this.chaseTargetPos.x - this.freePhysics.x;
         const dy = this.chaseTargetPos.y - this.freePhysics.y;
@@ -918,8 +1469,15 @@ class MintuApp {
         }
       }
       this.freePhysics.update(dtSec);
+      if (this.freePhysics.attachedPlatform && this.freePhysics.perchSitting && !this.isChasingCursor && !this.ballPos && !this.snackPos && !this.planePos) {
+        if (this.freeAnimController.getStateName() !== "perch" && this.freeAnimController.getStateName() !== "typing") {
+          this.freeAnimController.setState("perch", 0.2);
+        }
+      }
       const scaleX = this.freePhysics.walkDirection;
       freePetEl.style.transform = `translate3d(${this.freePhysics.x.toFixed(1)}px, ${this.freePhysics.y.toFixed(1)}px, 0) scaleX(${scaleX})`;
+
+      this.freeMiniBuddy.update(dtSec, nowSec, this.freePhysics.x, this.freePhysics.y, true);
 
       const pose = this.freeAnimController.update(nowSec, dtSec);
       this.freePetRenderer.render(pose);

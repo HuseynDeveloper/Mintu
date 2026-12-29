@@ -1,4 +1,4 @@
-import { PetPose } from "../types";
+import type { PetPose } from "../types.ts";
 
 export function createDefaultPose(): PetPose {
   return {

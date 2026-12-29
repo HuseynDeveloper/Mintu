@@ -1,4 +1,6 @@
 pub mod context;
+pub mod downloads;
+pub mod ext_bridge;
 pub mod hardware;
 pub mod hotkeys;
 pub mod media;
@@ -10,7 +12,10 @@ pub mod window_walker;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+static USER_HIDDEN: AtomicBool = AtomicBool::new(false);
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::TrayIconBuilder,
@@ -117,6 +122,55 @@ fn read_clipboard_text_safe() -> Result<String, String> {
 #[cfg(not(target_os = "windows"))]
 fn read_clipboard_text_safe() -> Result<String, String> {
     Ok(String::new())
+}
+
+#[cfg(target_os = "windows")]
+fn write_clipboard_text_safe(text: &str) -> Result<bool, String> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GHND};
+    const CF_UNICODETEXT: u32 = 13;
+
+    let mut utf16: Vec<u16> = text.encode_utf16().collect();
+    utf16.push(0);
+    let byte_len = utf16.len() * std::mem::size_of::<u16>();
+
+    unsafe {
+        if OpenClipboard(0 as HWND) == 0 {
+            return Err("Unable to open clipboard".to_string());
+        }
+        EmptyClipboard();
+        let h_mem = GlobalAlloc(GHND, byte_len);
+        if h_mem.is_null() {
+            CloseClipboard();
+            return Err("GlobalAlloc failed".to_string());
+        }
+        let ptr = GlobalLock(h_mem) as *mut u16;
+        if ptr.is_null() {
+            CloseClipboard();
+            return Err("GlobalLock failed".to_string());
+        }
+        std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
+        GlobalUnlock(h_mem);
+        let res = SetClipboardData(CF_UNICODETEXT, h_mem);
+        CloseClipboard();
+        if res.is_null() {
+            return Err("SetClipboardData failed".to_string());
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn write_clipboard_text_safe(_text: &str) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[tauri::command]
+fn write_clipboard_text(text: String) -> Result<bool, String> {
+    write_clipboard_text_safe(&text)
 }
 
 // ==========================================
@@ -429,6 +483,45 @@ fn get_cursor_pos(app: AppHandle) -> Result<(f64, f64), String> {
 #[tauri::command]
 fn pick_cursor_color() -> Result<String, String> {
     system_events::pick_cursor_color()
+}
+
+#[tauri::command]
+fn capture_screen_snippet(
+    x: Option<i32>,
+    y: Option<i32>,
+    width: i32,
+    height: i32,
+) -> Result<String, String> {
+    system_events::capture_screen_snippet(x, y, width, height)
+}
+
+#[tauri::command]
+fn capture_selected_and_get_text() -> Result<String, String> {
+    context::capture_selected_text()
+}
+
+#[tauri::command]
+fn get_audio_sessions() -> Result<Vec<volume::AudioSessionInfo>, String> {
+    volume::get_audio_sessions()
+}
+
+#[tauri::command]
+fn set_app_volume(
+    pid: u32,
+    percent: u8,
+    muted: Option<bool>,
+) -> Result<Vec<volume::AudioSessionInfo>, String> {
+    volume::set_app_volume(pid, percent, muted)
+}
+
+#[tauri::command]
+fn get_privacy_state() -> volume::PrivacyState {
+    volume::get_privacy_state()
+}
+
+#[tauri::command]
+fn toggle_global_mic_mute(muted: Option<bool>) -> Result<bool, String> {
+    volume::toggle_global_mic_mute(muted)
 }
 
 #[tauri::command]
@@ -776,12 +869,19 @@ pub fn run() {
             get_system_status_info,
             get_active_window,
             tools_read_clipboard,
+            write_clipboard_text,
             get_system_volume,
             set_system_volume,
             open_shelf_file,
             reveal_shelf_file,
             get_cursor_pos,
             pick_cursor_color,
+            capture_screen_snippet,
+            capture_selected_and_get_text,
+            get_audio_sessions,
+            set_app_volume,
+            get_privacy_state,
+            toggle_global_mic_mute,
             set_typing_pulse_enabled,
             move_to_monitor,
             media_get_state,
@@ -829,6 +929,8 @@ pub fn run() {
             window_walker::start_window_tracker(handle.clone());
             volume::start_volume_monitor(handle.clone());
             system_events::start_system_monitors(handle.clone());
+            downloads::start_downloads_watcher(handle.clone());
+            ext_bridge::start_extension_bridge(handle.clone());
 
             // Reminder worker
             let rem_storage = Arc::clone(&storage_mgr);
@@ -928,9 +1030,12 @@ pub fn run() {
                         "toggle_show" => {
                             if let Some(main_win) = app.get_webview_window("main") {
                                 if main_win.is_visible().unwrap_or(true) {
+                                    USER_HIDDEN.store(true, Ordering::Relaxed);
                                     let _ = main_win.hide();
                                 } else {
+                                    USER_HIDDEN.store(false, Ordering::Relaxed);
                                     let _ = main_win.show();
+                                    let _ = main_win.set_always_on_top(true);
                                 }
                             }
                         }
@@ -963,12 +1068,62 @@ pub fn run() {
                 }
             }
 
-            // Click-through cursor hit-testing thread
+            // Click-through cursor hit-testing + Topmost Z-Order & Idle Recovery Watchdog
             let poller_regions = hit_regions_clone;
             std::thread::spawn(move || {
                 let mut last_ignored = true;
+                let mut watchdog_ticks: u32 = 0;
                 loop {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                    watchdog_ticks = watchdog_ticks.wrapping_add(1);
+
+                    // Every ~1.5s: prevent Mintu from vanishing after monitor idle/sleep or z-order stealing
+                    if watchdog_ticks % 180 == 0 && !USER_HIDDEN.load(Ordering::Relaxed) {
+                        if let Some(win) = handle.get_webview_window("main") {
+                            #[cfg(target_os = "windows")]
+                            if !system_events::is_fullscreen_app_active() {
+                                if let Ok(hwnd) = win.hwnd() {
+                                    unsafe {
+                                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                                            GetWindowLongW, IsIconic, IsWindowVisible, SetWindowPos,
+                                            ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE,
+                                            SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNA,
+                                            WS_EX_TOPMOST,
+                                        };
+                                        let h = hwnd.0 as windows_sys::Win32::Foundation::HWND;
+                                        let ex_style = GetWindowLongW(h, GWL_EXSTYLE);
+                                        let needs_restore = IsWindowVisible(h) == 0 || IsIconic(h) != 0;
+                                        let lost_topmost = (ex_style & (WS_EX_TOPMOST as i32)) == 0;
+                                        if needs_restore {
+                                            ShowWindow(h, SW_SHOWNA);
+                                        }
+                                        if needs_restore || lost_topmost {
+                                            SetWindowPos(
+                                                h,
+                                                HWND_TOPMOST,
+                                                0,
+                                                0,
+                                                0,
+                                                0,
+                                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                                            );
+                                        }
+                                    }
+                                }
+                                // Ensure overlay size didn't collapse to 0x0 on monitor wake
+                                if let Ok(sz) = win.outer_size() {
+                                    if sz.width < 100 || sz.height < 100 {
+                                        if let Ok(Some(mon)) = win.primary_monitor() {
+                                            let p = mon.position();
+                                            let s = mon.size();
+                                            let _ = win.set_position(PhysicalPosition::new(p.x, p.y));
+                                            let _ = win.set_size(PhysicalSize::new(s.width, s.height));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     #[cfg(target_os = "windows")]
                     let cursor_pt = unsafe {

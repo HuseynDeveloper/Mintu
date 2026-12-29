@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
 
-static TYPING_PULSE_ENABLED: AtomicBool = AtomicBool::new(false);
+static TYPING_PULSE_ENABLED: AtomicBool = AtomicBool::new(true);
 
 pub fn set_typing_pulse_enabled(enabled: bool) {
     TYPING_PULSE_ENABLED.store(enabled, Ordering::Relaxed);
@@ -56,6 +56,137 @@ pub fn pick_cursor_color() -> Result<String, String> {
     }
     #[cfg(not(target_os = "windows"))]
     Err("Unsupported platform".to_string())
+}
+
+/// Captures a crisp screen crop around (cx, cy) or the current cursor as `data:image/bmp;base64,...`.
+pub fn capture_screen_snippet(
+    cx: Option<i32>,
+    cy: Option<i32>,
+    width: i32,
+    height: i32,
+) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        unsafe {
+            use base64::Engine;
+            use windows_sys::Win32::Foundation::POINT;
+            use windows_sys::Win32::Graphics::Gdi::{
+                BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+                GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+                BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+            };
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            };
+
+            let w = width.clamp(80, 640);
+            let h = height.clamp(60, 420);
+
+            let (center_x, center_y) = match (cx, cy) {
+                (Some(x), Some(y)) => (x, y),
+                _ => {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    if GetCursorPos(&mut pt) != 0 {
+                        (pt.x, pt.y)
+                    } else {
+                        (400, 300)
+                    }
+                }
+            };
+
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(800);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(600);
+
+            let src_x = (center_x - w / 2).clamp(vx, vx + vw - w);
+            let src_y = (center_y - h / 2).clamp(vy, vy + vh - h);
+
+            let hdc_screen = GetDC(std::ptr::null_mut());
+            if hdc_screen.is_null() {
+                return Err("GetDC failed".to_string());
+            }
+            let hdc_mem = CreateCompatibleDC(hdc_screen);
+            let hbmp = CreateCompatibleBitmap(hdc_screen, w, h);
+            if hdc_mem.is_null() || hbmp.is_null() {
+                if !hbmp.is_null() { DeleteObject(hbmp as _); }
+                if !hdc_mem.is_null() { DeleteDC(hdc_mem); }
+                ReleaseDC(std::ptr::null_mut(), hdc_screen);
+                return Err("Bitmap creation failed".to_string());
+            }
+
+            let old_obj = SelectObject(hdc_mem, hbmp as _);
+            let ok = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, src_x, src_y, SRCCOPY);
+            SelectObject(hdc_mem, old_obj);
+
+            if ok == 0 {
+                DeleteObject(hbmp as _);
+                DeleteDC(hdc_mem);
+                ReleaseDC(std::ptr::null_mut(), hdc_screen);
+                return Err("BitBlt failed".to_string());
+            }
+
+            let row_stride = ((w * 3 + 3) & !3) as usize;
+            let pixel_bytes_len = row_stride * (h as usize);
+            let mut pixels = vec![0u8; pixel_bytes_len];
+
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = w;
+            bmi.bmiHeader.biHeight = h; // bottom-up standard BMP
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 24;
+            bmi.bmiHeader.biCompression = BI_RGB;
+
+            let lines = GetDIBits(
+                hdc_mem,
+                hbmp,
+                0,
+                h as u32,
+                pixels.as_mut_ptr() as *mut _,
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+
+            DeleteObject(hbmp as _);
+            DeleteDC(hdc_mem);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+
+            if lines == 0 {
+                return Err("GetDIBits failed".to_string());
+            }
+
+            let file_size = 54 + pixel_bytes_len as u32;
+            let mut bmp = Vec::with_capacity(file_size as usize);
+            // 14-byte BITMAPFILEHEADER
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&file_size.to_le_bytes());
+            bmp.extend_from_slice(&[0u8; 4]);
+            bmp.extend_from_slice(&54u32.to_le_bytes());
+            // 40-byte BITMAPINFOHEADER
+            bmp.extend_from_slice(&40u32.to_le_bytes());
+            bmp.extend_from_slice(&w.to_le_bytes());
+            bmp.extend_from_slice(&h.to_le_bytes());
+            bmp.extend_from_slice(&1u16.to_le_bytes());
+            bmp.extend_from_slice(&24u16.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(pixel_bytes_len as u32).to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&pixels);
+
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bmp);
+            return Ok(format!("data:image/bmp;base64,{}", b64));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (cx, cy, width, height);
+        Err("Unsupported platform".to_string())
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -187,17 +318,69 @@ fn query_raw_input_device_count() -> u32 {
 }
 
 #[cfg(target_os = "windows")]
-fn is_fullscreen_app_active() -> bool {
-    use windows_sys::Win32::UI::Shell::{
-        SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
+pub fn is_fullscreen_app_active() -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_STYLE, WS_CAPTION, WS_THICKFRAME,
     };
+
     unsafe {
+        // 1. Direct3D exclusive fullscreen check (Never use QUNS_BUSY, which fires on normal video/browser tabs!)
         let mut state: i32 = 0;
-        if SHQueryUserNotificationState(&mut state) == 0 {
-            return state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_BUSY;
+        if SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN {
+            return true;
         }
+
+        // 2. Verify actual foreground window bounds against full monitor rect (e.g. F11 video or borderless fullscreen game)
+        let fg = GetForegroundWindow();
+        if fg.is_null() || IsWindowVisible(fg) == 0 || IsIconic(fg) != 0 {
+            return false;
+        }
+
+        let mut fg_pid: u32 = 0;
+        GetWindowThreadProcessId(fg, &mut fg_pid);
+        if fg_pid == 0 || fg_pid == GetCurrentProcessId() {
+            return false;
+        }
+
+        let mut class_buf = [0u16; 128];
+        let clen = GetClassNameW(fg, class_buf.as_mut_ptr(), 128);
+        let cls = String::from_utf16_lossy(&class_buf[..clen as usize]).to_lowercase();
+        if cls == "progman" || cls == "workerw" || cls == "shell_traywnd" || cls == "shell_secondarytraywnd" {
+            return false;
+        }
+
+        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+        // Normal windows with caption + resize frame (e.g. maximized Chrome/Explorer) are NOT fullscreen
+        if (style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME) == WS_THICKFRAME {
+            return false;
+        }
+
+        let mut wrect: RECT = std::mem::zeroed();
+        if GetWindowRect(fg, &mut wrect) == 0 {
+            return false;
+        }
+
+        let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+        if hmon.is_null() {
+            return false;
+        }
+        let mut mi: MONITORINFO = std::mem::zeroed();
+        mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(hmon, &mut mi) == 0 {
+            return false;
+        }
+
+        let mon = mi.rcMonitor;
+        wrect.left <= mon.left
+            && wrect.top <= mon.top
+            && wrect.right >= mon.right
+            && wrect.bottom >= mon.bottom
     }
-    false
 }
 
 pub fn start_system_monitors(app: AppHandle) {

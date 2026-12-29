@@ -18,6 +18,9 @@ pub fn start_hotkey_listener(app: AppHandle) {
             const HOTKEY_HUB: i32 = 1010;
             const HOTKEY_CLIPBOARD: i32 = 1011;
             const HOTKEY_COLOR: i32 = 1012;
+            const HOTKEY_LAUNCHER: i32 = 1013;
+            const HOTKEY_TRANSLATE: i32 = 1014;
+            const HOTKEY_SNIPPET: i32 = 1015;
 
             let null_hwnd = std::ptr::null_mut();
 
@@ -49,6 +52,18 @@ pub fn start_hotkey_listener(app: AppHandle) {
             if RegisterHotKey(null_hwnd, HOTKEY_DEBUG, MOD_CONTROL | MOD_SHIFT, 0x44) == 0 {
                 let _ = app.emit("hotkey-conflict", "Ctrl+Shift+D");
             }
+            // Alt + Space: Quick Launcher / Spotlight Command Palette
+            if RegisterHotKey(null_hwnd, HOTKEY_LAUNCHER, MOD_ALT, 0x20) == 0 {
+                let _ = app.emit("hotkey-conflict", "Alt+Space");
+            }
+            // Ctrl + Alt + T: Highlight-to-Translate / Explain HUD
+            if RegisterHotKey(null_hwnd, HOTKEY_TRANSLATE, MOD_CONTROL | MOD_ALT, 0x54) == 0 {
+                let _ = app.emit("hotkey-conflict", "Ctrl+Alt+T");
+            }
+            // Ctrl + Alt + P: Quick Screen Snippet Pin
+            if RegisterHotKey(null_hwnd, HOTKEY_SNIPPET, MOD_CONTROL | MOD_ALT, 0x50) == 0 {
+                let _ = app.emit("hotkey-conflict", "Ctrl+Alt+P");
+            }
 
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, null_hwnd, 0, 0) > 0 {
@@ -74,6 +89,15 @@ pub fn start_hotkey_listener(app: AppHandle) {
                         }
                         HOTKEY_DEBUG => {
                             let _ = app.emit("hotkey-triggered", "toggle-debug");
+                        }
+                        HOTKEY_LAUNCHER => {
+                            let _ = app.emit("hotkey-triggered", "quick-launcher");
+                        }
+                        HOTKEY_TRANSLATE => {
+                            let _ = app.emit("hotkey-triggered", "translate-selection");
+                        }
+                        HOTKEY_SNIPPET => {
+                            let _ = app.emit("hotkey-triggered", "pin-snippet");
                         }
                         _ => {}
                     }

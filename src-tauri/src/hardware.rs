@@ -182,6 +182,33 @@ pub struct SystemStatus {
     pub network_connected: bool,
     pub network_down_kbps: f64,
     pub network_up_kbps: f64,
+    pub ping_ms: Option<u32>,
+}
+
+static PING_CACHE_MS: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static PING_THREAD_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn ensure_ping_probe_started() {
+    if PING_THREAD_STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let targets = ["1.1.1.1:443", "8.8.8.8:53"];
+        loop {
+            let mut measured: i32 = -1;
+            for addr_str in &targets {
+                if let Ok(addr) = addr_str.parse::<std::net::SocketAddr>() {
+                    let t0 = Instant::now();
+                    if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(900)).is_ok() {
+                        measured = (t0.elapsed().as_millis() as i32).max(1);
+                        break;
+                    }
+                }
+            }
+            PING_CACHE_MS.store(measured, std::sync::atomic::Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(6));
+        }
+    });
 }
 
 #[derive(Copy, Clone)]
@@ -229,7 +256,6 @@ extern "system" {
         lpKernelTime: *mut FILETIME,
         lpUserTime: *mut FILETIME,
     ) -> i32;
-    fn GetIfTable(pIfTable: *mut u8, pdwSize: *mut u32, bOrder: i32) -> u32;
 }
 
 #[cfg(target_os = "windows")]
@@ -310,58 +336,66 @@ pub fn get_system_status() -> SystemStatus {
             disk_total_gb = (total_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
         }
 
-        // 5. Network throughput via GetIfTable (pure local interface counters, no network requests)
-        let mut buf_size: u32 = 0;
-        let _ = GetIfTable(std::ptr::null_mut(), &mut buf_size, 0);
-        if buf_size > 0 {
-            let mut buf: Vec<u8> = vec![0; buf_size as usize];
-            if GetIfTable(buf.as_mut_ptr(), &mut buf_size, 0) == 0 && buf.len() >= 4 {
-                let num_entries = *(buf.as_ptr() as *const u32);
-                let mut total_in = 0u64;
-                let mut total_out = 0u64;
-                let mut any_connected = false;
+        // 5. Network throughput & status via GetIfTable2 (64-bit MIB_IF_ROW2, no raw byte offsets)
+        use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+        use windows_sys::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
 
-                let row_size = 860; // sizeof(MIB_IFROW) on 64-bit windows
-                let table_start = 4;
-                for i in 0..num_entries {
-                    let offset = table_start + (i as usize) * row_size;
-                    if offset + row_size <= buf.len() {
-                        let row_ptr = buf.as_ptr().add(offset);
-                        // dwOperStatus is at offset 528 (MIB_IF_OPER_STATUS_OPERATIONAL = 1)
-                        // dwInOctets is at offset 552
-                        // dwOutOctets is at offset 576
-                        let oper_status = *(row_ptr.add(528) as *const u32);
-                        let in_octets = *(row_ptr.add(552) as *const u32);
-                        let out_octets = *(row_ptr.add(576) as *const u32);
-                        if oper_status == 1 {
-                            any_connected = true;
-                            total_in += in_octets as u64;
-                            total_out += out_octets as u64;
-                        }
+        let mut table_ptr: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        if GetIfTable2(&mut table_ptr) == 0 && !table_ptr.is_null() {
+            let num_entries = (*table_ptr).NumEntries as usize;
+            let rows = std::slice::from_raw_parts((*table_ptr).Table.as_ptr(), num_entries);
+
+            let mut total_in = 0u64;
+            let mut total_out = 0u64;
+            let mut any_connected = false;
+
+            for row in rows {
+                // Skip loopback (24) and software tunnel (131) unless needed; track Wi-Fi (71), Ethernet (6), etc.
+                if row.Type == 24 || row.Type == 131 {
+                    continue;
+                }
+                let is_hw = (row.InterfaceAndOperStatusFlags._bitfield & 0x01) != 0;
+                let is_up = row.OperStatus == IfOperStatusUp
+                    || row.MediaConnectState == MediaConnectStateConnected;
+                if is_up && (is_hw || row.Type == 71 || row.Type == 6) {
+                    any_connected = true;
+                    total_in = total_in.saturating_add(row.InOctets);
+                    total_out = total_out.saturating_add(row.OutOctets);
+                }
+            }
+            FreeMibTable(table_ptr as *const core::ffi::c_void);
+
+            if !any_connected && PING_CACHE_MS.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
+                any_connected = true;
+            }
+            network_connected = any_connected;
+
+            let now = Instant::now();
+            if let Ok(mut lock) = PREV_NET.lock() {
+                if let Some(prev) = *lock {
+                    let elapsed_sec = now.duration_since(prev.timestamp).as_secs_f64();
+                    if elapsed_sec > 0.1 {
+                        let in_delta = total_in.saturating_sub(prev.in_bytes);
+                        let out_delta = total_out.saturating_sub(prev.out_bytes);
+                        network_down_kbps = ((in_delta as f64) / 1024.0 / elapsed_sec).max(0.0);
+                        network_up_kbps = ((out_delta as f64) / 1024.0 / elapsed_sec).max(0.0);
                     }
                 }
-                network_connected = any_connected;
-
-                let now = Instant::now();
-                if let Ok(mut lock) = PREV_NET.lock() {
-                    if let Some(prev) = *lock {
-                        let elapsed_sec = now.duration_since(prev.timestamp).as_secs_f64();
-                        if elapsed_sec > 0.1 {
-                            let in_delta = total_in.saturating_sub(prev.in_bytes);
-                            let out_delta = total_out.saturating_sub(prev.out_bytes);
-                            network_down_kbps = ((in_delta as f64) / 1024.0 / elapsed_sec).max(0.0);
-                            network_up_kbps = ((out_delta as f64) / 1024.0 / elapsed_sec).max(0.0);
-                        }
-                    }
-                    *lock = Some(PrevNetSample {
-                        in_bytes: total_in,
-                        out_bytes: total_out,
-                        timestamp: now,
-                    });
-                }
+                *lock = Some(PrevNetSample {
+                    in_bytes: total_in,
+                    out_bytes: total_out,
+                    timestamp: now,
+                });
             }
         }
     }
+
+    ensure_ping_probe_started();
+    let ping_raw = PING_CACHE_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if !network_connected && ping_raw >= 0 {
+        network_connected = true;
+    }
+    let ping_ms = if network_connected && ping_raw >= 0 { Some(ping_raw as u32) } else { None };
 
     SystemStatus {
         battery_percent,
@@ -376,6 +410,7 @@ pub fn get_system_status() -> SystemStatus {
         network_connected,
         network_down_kbps,
         network_up_kbps,
+        ping_ms,
     }
 }
 

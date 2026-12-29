@@ -103,41 +103,19 @@ body {
 }
 
 .island-music-ambient-glow.active {
-  opacity: 0.88;
-  transform: scale(1.15);
-  animation: appleMusicAuraBreath 4s ease-in-out infinite alternate;
+  opacity: 0.72;
+  transform: scale(1.1);
+  animation: appleMusicAuraBreath 5s ease-in-out infinite alternate;
 }
 
 @keyframes appleMusicAuraBreath {
   0% {
-    transform: scale(1.06);
-    filter: blur(28px) saturate(2) brightness(1.2);
+    transform: scale(1.04);
+    filter: blur(24px) saturate(1.8) brightness(1.15);
   }
   100% {
-    transform: scale(1.22);
-    filter: blur(42px) saturate(2.8) brightness(1.4);
-  }
-}
-
-.island-music-ambient-glow.shockwave {
-  animation: appleMusicShockwavePulse 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes appleMusicShockwavePulse {
-  0% {
-    transform: scale(0.9);
-    opacity: 0.3;
-    filter: blur(12px) brightness(2.2);
-  }
-  35% {
-    transform: scale(1.48);
-    opacity: 1;
-    filter: blur(46px) saturate(3.2) brightness(1.7);
-  }
-  100% {
-    transform: scale(1.15);
-    opacity: 0.88;
-    filter: blur(34px) saturate(2.4) brightness(1.3);
+    transform: scale(1.16);
+    filter: blur(36px) saturate(2.2) brightness(1.3);
   }
 }
 
@@ -199,7 +177,7 @@ body {
   opacity: 0;
   transform: scale(0.96);
   pointer-events: none;
-  transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1), transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 0.13s cubic-bezier(0.16, 1, 0.3, 1), transform 0.13s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .island-slot.active {
@@ -338,7 +316,8 @@ body {
 /* Slot 2: Idle */
 .slot-idle {
   justify-content: space-between;
-  padding: 0 18px 0 12px;
+  padding: 0 14px 0 12px;
+  gap: 8px;
 }
 
 .idle-clock {
@@ -3299,9 +3278,12 @@ body {
 
 /* Mintu v0.2.1 Features */
 .idle-content-row {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  width: max-content;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .idle-music-wave {
@@ -3314,8 +3296,11 @@ body {
 
 .idle-music-wave .wave-bar {
   width: 2.5px;
-  background: #34d399;
+  height: 12px;
+  background: linear-gradient(180deg, #34d399 0%, #06b6d4 100%);
   border-radius: 2px;
+  box-shadow: 0 0 4px rgba(52, 211, 153, 0.4);
+  will-change: transform;
 }
 
 .idle-power-badge {
@@ -3964,6 +3949,16 @@ body {
   transition: width 0.25s ease;
 }
 
+#settings-xp-hint {
+  font-size: 11.5px;
+  color: #cbd5e1 !important;
+  margin-top: 4px;
+  font-weight: 500;
+  opacity: 0.95;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  line-height: 1.4;
+}
+
 
 
 
@@ -4317,6 +4312,53 @@ body {
 
 .music-pro-btn.primary:hover {
   background: #34d399;
+}
+
+/* Live Audio Spectrum & Lyrics (Milestone 8 - Item 2) */
+.music-pro-spectrum {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  margin: 6px 0 4px;
+}
+
+.spectrum-bar {
+  width: 4px;
+  height: 4px;
+  background: linear-gradient(180deg, #34d399, #10b981);
+  border-radius: 2px;
+  transition: height 0.08s ease;
+}
+
+.music-pro-lyrics {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 22px;
+  margin-bottom: 6px;
+  padding: 3px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+.lyrics-line-active {
+  font-size: 11px;
+  font-weight: 500;
+  color: #a7f3d0;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: lyricsPulse 2s infinite ease-in-out;
+}
+
+@keyframes lyricsPulse {
+  0%, 100% { opacity: 0.85; }
+  50% { opacity: 1; text-shadow: 0 0 8px rgba(32, 201, 151, 0.4); }
 }
 
 /* Notch File Shelf */
@@ -4880,4 +4922,370 @@ body.fullscreen-hidden #free-viewport {
 .pinned-clip {
   border-color: rgba(52, 211, 153, 0.45) !important;
   background: rgba(16, 185, 129, 0.1) !important;
+}
+
+/* Cam / Mic Privacy Dots inside Slim Pill */
+.idle-privacy-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.priv-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.priv-dot.mic-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
+}
+
+.priv-dot.mic-dot.muted {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.7);
+}
+
+.priv-dot.cam-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.85);
+}
+
+.idle-net-badge.net-offline {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+/* Per-App Volume Mixer */
+.slot-mixer {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 12px 14px;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  gap: 8px;
+}
+
+.music-app-mixer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 92px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+}
+
+.mixer-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.mixer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #e5e7eb;
+}
+
+.mixer-app-name {
+  width: 76px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.mixer-slider {
+  flex: 1;
+  accent-color: #10b981;
+  height: 4px;
+  cursor: pointer;
+}
+
+.mixer-pct {
+  width: 34px;
+  text-align: right;
+  color: #a7f3d0;
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+}
+
+/* Privacy Banner Slot */
+.slot-privacy {
+  justify-content: space-between;
+  padding: 0 14px 0 12px;
+}
+
+.privacy-banner-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  margin-left: 8px;
+}
+
+.privacy-indicators {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.priv-pill-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fbbf24;
+}
+
+.privacy-apps-label {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.privacy-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* Highlight-to-Translate Slot */
+.slot-translate {
+  padding: 12px 14px;
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+}
+
+.translate-hud-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+}
+
+.translate-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+}
+
+.translate-source-box {
+  font-size: 11px;
+  color: #9ca3af;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 6px 9px;
+  max-height: 52px;
+  overflow-y: auto;
+}
+
+.translate-result-box {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.22);
+  border-radius: 10px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Pin Screen Snippet Slot */
+.slot-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 12px 14px;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+.pin-image-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.pin-snippet-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Daily Quests */
+.daily-quests-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.quest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e4e4e7;
+}
+
+.quest-row.done {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+}
+
+.quest-title { flex: 1; }
+.quest-prog { margin: 0 8px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.quest-reward { color: #fbbf24; font-weight: 700; }
+
+/* Unlockable Island Shop Themes */
+body.theme-neon-gold .mintu-island {
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 0 18px rgba(251, 191, 36, 0.22);
+}
+
+body.theme-cyber-cyan .mintu-island {
+  border-color: rgba(34, 211, 238, 0.55);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6), 0 0 18px rgba(34, 211, 238, 0.24);
+}
+
+/* Desktop Physics Toys */
+.mintu-toy-ball {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 30%, #6ee7b7, #10b981 65%, #047857);
+  border: 2px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.65);
+  pointer-events: none;
+  z-index: 99990;
+}
+
+.mintu-toy-ball.gold {
+  background: radial-gradient(circle at 30% 30%, #fef08a, #f59e0b 65%, #b45309);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.75);
+}
+
+.mintu-toy-snack {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 99990;
+}
+
+.mintu-toy-plane {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 99990;
+  filter: drop-shadow(0 6px 12px rgba(16, 185, 129, 0.45));
+}
+
+.mintu-mini-buddy {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 99985;
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.35));
+}
+
+.mintu-buddy-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
+.skins-custom-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* Subtle Top-Edge Glow Notification Corners (#15) */
+.mintu-top-edge-glow {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 110px;
+  pointer-events: none;
+  z-index: 99970;
+  opacity: 0;
+  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mintu-top-edge-glow.active {
+  opacity: 1;
+}
+
+.mintu-top-edge-glow .glow-corner {
+  position: absolute;
+  top: -28px;
+  width: 280px;
+  height: 96px;
+  filter: blur(26px);
+  border-radius: 999px;
+}
+
+.mintu-top-edge-glow .glow-corner.left {
+  left: -40px;
+}
+
+.mintu-top-edge-glow .glow-corner.right {
+  right: -40px;
+}
+
+.mintu-top-edge-glow .glow-corner {
+  background: radial-gradient(circle, rgba(52, 211, 153, 0.55) 0%, transparent 72%);
+}
+
+.mintu-top-edge-glow[data-tone="amber"] .glow-corner {
+  background: radial-gradient(circle, rgba(245, 158, 11, 0.58) 0%, transparent 72%);
+}
+
+.mintu-top-edge-glow[data-tone="sky"] .glow-corner {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.58) 0%, transparent 72%);
+}
+
+.mintu-top-edge-glow[data-tone="alert"] .glow-corner {
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.62) 0%, transparent 72%);
 }

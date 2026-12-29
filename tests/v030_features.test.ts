@@ -72,8 +72,8 @@ test("WeatherService: maps WMO weather codes accurately", () => {
   assert.equal(mapWmoCode(95), "storm");
 });
 
-test("i18n v0.3.0: complete 4-language petHub parity across az, en, tr, ru", () => {
-  const langs = ["az", "en", "tr", "ru"] as const;
+test("i18n v0.2.5: complete 10-language petHub parity across az, en, tr, ru, hi, zh, es, de, ja, vi", () => {
+  const langs = ["az", "en", "tr", "ru", "hi", "zh", "es", "de", "ja", "vi"] as const;
   const requiredKeys = [
     "focusTimer",
     "start",
@@ -104,6 +104,17 @@ test("i18n v0.3.0: complete 4-language petHub parity across az, en, tr, ru", () 
     "volumeMuted",
     "skinsTitle",
     "weatherToggle",
+    "throwBall",
+    "tossSnack",
+    "toolsMixerBtn",
+    "toolsTranslateBtn",
+    "toolsSnippetBtn",
+    "shopQuestsTitle",
+    "mixerTitle",
+    "privacyGuardTitle",
+    "translateTitle",
+    "pinTitle",
+    "musicLyricsFlow",
   ] as const;
 
   for (const lang of langs) {

@@ -37,6 +37,7 @@ export class PhysicsBody {
 
   // Window walking platforms
   public walkOnWindows: boolean = true;
+  public perchSitting: boolean = false;
   private platforms: WalkablePlatform[] = [];
   public attachedPlatform: WalkablePlatform | null = null;
   public platformOffsetX: number = 60;
@@ -78,6 +79,21 @@ export class PhysicsBody {
       this.attachedPlatform = null;
       this.isGrounded = false;
     }
+  }
+
+  /**
+   * Hops Mintu onto the highest visible app window titlebar if one is within comfortable reach.
+   */
+  public hopOntoTopWindow(sitOnEdge: boolean = true): boolean {
+    if (!this.walkOnWindows || this.platforms.length === 0) return false;
+    const candidate = this.platforms.find((p) => p.y > 140 && p.y < (this.groundY - 40) && p.width >= 260);
+    if (!candidate) return false;
+    this.attachedPlatform = null;
+    this.perchSitting = sitOnEdge;
+    this.isGrounded = false;
+    this.x = candidate.x + Math.min(candidate.width * 0.35, Math.max(40, candidate.width - 150));
+    this.vy = -Math.sqrt(2 * this.gravity * Math.max(80, this.y - (candidate.y - 120) + 45));
+    return true;
   }
 
   setGroundY(groundY: number): void {
@@ -144,6 +160,12 @@ export class PhysicsBody {
       this.isGrounded = true;
       const targetY = this.attachedPlatform.y - 120;
       this.y = targetY;
+
+      if (this.perchSitting) {
+        this.vx = 0;
+        this.x = this.attachedPlatform.x + Math.max(20, Math.min(this.attachedPlatform.width - 130, this.platformOffsetX));
+        return;
+      }
 
       // Update position along window title bar
       const minOffset = 20;

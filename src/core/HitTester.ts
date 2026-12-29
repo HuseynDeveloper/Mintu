@@ -91,7 +91,7 @@ export class HitTester {
       const now = performance.now();
       const elapsed = now - this.lastIpcTime;
 
-      if (force || elapsed >= 50) {
+      if (force || elapsed >= 16) {
         if (this.pendingTimeout) {
           clearTimeout(this.pendingTimeout);
           this.pendingTimeout = null;
@@ -103,7 +103,7 @@ export class HitTester {
           this.pendingTimeout = null;
           this.lastIpcTime = performance.now();
           appBridge.setHitRegions(this.windowLabel, rects);
-        }, 50 - elapsed);
+        }, 16 - elapsed);
       }
     }
 

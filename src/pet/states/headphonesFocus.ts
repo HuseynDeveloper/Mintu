@@ -1,5 +1,5 @@
-import { PetPose, PetState, StateContext } from "../types";
-import { createDefaultPose } from "./basePose";
+import type { PetPose, PetState, StateContext } from "../types.ts";
+import { createDefaultPose } from "./basePose.ts";
 
 export class HeadphonesFocusState implements PetState {
   name = "headphones-focus";

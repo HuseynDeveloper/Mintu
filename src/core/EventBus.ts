@@ -26,6 +26,7 @@ export type MintuEventMap = {
   "island:notification-dismissed": Record<string, any>;
   "island:content-change": { slot: string };
   "island:request-state": string;
+  "island:idle-badges-changed": Record<string, any>;
 
   // Context & Media simulation events
   "context:set-summary": { summary: string; appName?: string; type?: string; actions?: Array<{ id: string; label: string; primary?: boolean }> };
@@ -74,6 +75,32 @@ export type MintuEventMap = {
   "clipboard:action-cleared": Record<string, any>;
   "app:update-available": any;
   "music:ambient-update": any;
+  "launcher:toggle": Record<string, any> | void;
+  "typing:milestone": { streak: number; xpBonus: number; message: string };
+  "tool:color-picker": Record<string, any> | void;
+  "hit:register-element": HTMLElement;
+  "hit:unregister-element": HTMLElement;
+  "pet:typing-state": boolean;
+  "pet:throw-ball": Record<string, any> | void;
+  "pet:toss-snack": Record<string, any> | void;
+  "privacy:state-changed": { mic_active: boolean; cam_active: boolean; mic_apps: string[]; cam_apps: string[]; mic_muted: boolean };
+  "audio:beat-level": { peak: number; bass: number };
+  "app:context-changed": { appName: string; category: string; title: string };
+  "tool:translate-selection": Record<string, any> | void;
+  "tool:pin-snippet": Record<string, any> | void;
+  "shop:coins-updated": { coins: number };
+  // v0.2.6 events
+  "timer:study-buddy": boolean;
+  "pet:study-complete": Record<string, any> | void;
+  "pet:throw-plane": Record<string, any> | void;
+  "pet:perch-window": Record<string, any> | void;
+  "pet:custom-skin-changed": string | null;
+  "pet:buddy-changed": "none" | "fish" | "cat" | "star";
+  "settings:edge-glow-changed": boolean;
+  "top-glow": { tone?: "mint" | "amber" | "sky" | "alert"; ms?: number };
+  "weather:updated": any;
+  "power:state-changed": { is_battery: boolean; battery_percent: number; is_charging: boolean };
+  "chrome:ext-event": { type: string; count?: number; title?: string; url?: string; playing?: boolean };
 };
 
 type EventHandler<T> = (data: T) => void;

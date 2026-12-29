@@ -23,7 +23,7 @@ test("v0.2.3.1: DailyRecapManager stats tracking and zero-emoji markdown format"
   assert.ok(md.includes("Mintu Gunluk Inkisaf Hesabati"));
   assert.ok(md.includes("Fokus vaxti:"));
   assert.ok(md.includes("Emal olunan fayllar (NotchDrop):"));
-  assert.ok(md.includes("Mintu v0.2.3.1"));
+  assert.ok(md.includes("Mintu v0.2.6"));
   
   // Verify ZERO EMOJIS in generated markdown
   const emojiRegex = /[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;

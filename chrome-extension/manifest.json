@@ -16,6 +16,7 @@
     "sidePanel",
     "storage",
     "activeTab",
+    "tabs",
     "scripting",
     "contextMenus"
   ],

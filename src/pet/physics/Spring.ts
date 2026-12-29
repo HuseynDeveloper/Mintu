@@ -12,8 +12,8 @@ export interface SpringConfig {
 }
 
 export const SpringPresets: Record<string, SpringConfig> = {
-  // Apple Dynamic Island liquid morph: snappy with subtle overshoot
-  liquid: { stiffness: 220, damping: 20, mass: 1.0, precision: 0.005 },
+  // Apple Dynamic Island liquid morph: instant snappy response with smooth landing
+  liquid: { stiffness: 320, damping: 26, mass: 0.85, precision: 0.01 },
   // Bouncy pet ear and tail follow-through
   bouncy: { stiffness: 260, damping: 14, mass: 0.8, precision: 0.005 },
   // Gentle breathing / weight-shift sway

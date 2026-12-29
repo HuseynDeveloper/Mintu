@@ -198,6 +198,20 @@ class AppBridge {
     }
   }
 
+  async writeClipboardText(text: string): Promise<boolean> {
+    try {
+      const ok = await invoke<boolean>("write_clipboard_text", { text });
+      if (ok) return true;
+    } catch {}
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+
   async isStorePackage(): Promise<boolean> {
     try {
       return await invoke("is_store_package");
@@ -299,11 +313,69 @@ class AppBridge {
     network_connected: boolean;
     network_down_kbps: number;
     network_up_kbps: number;
+    ping_ms?: number | null;
     cpu_percent: number;
     ram_percent: number;
   } | null> {
     try {
       return await invoke("get_system_status_info");
+    } catch {
+      return null;
+    }
+  }
+
+  async getAudioSessions(): Promise<AudioSessionInfo[]> {
+    try {
+      const list = await invoke("get_audio_sessions");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async setAppVolume(pid: number, percent: number, muted?: boolean): Promise<AudioSessionInfo[]> {
+    try {
+      const list = await invoke("set_app_volume", { pid, percent, muted: muted ?? null });
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async getPrivacyState(): Promise<PrivacyState> {
+    try {
+      const res = await invoke<PrivacyState>("get_privacy_state");
+      return res || { mic_active: false, cam_active: false, mic_apps: [], cam_apps: [], mic_muted: false };
+    } catch {
+      return { mic_active: false, cam_active: false, mic_apps: [], cam_apps: [], mic_muted: false };
+    }
+  }
+
+  async toggleGlobalMicMute(muted?: boolean): Promise<boolean> {
+    try {
+      return Boolean(await invoke("toggle_global_mic_mute", { muted: muted ?? null }));
+    } catch {
+      return false;
+    }
+  }
+
+  async captureSelectedText(): Promise<string> {
+    try {
+      const txt = await invoke<string>("capture_selected_and_get_text");
+      return (txt || "").trim();
+    } catch {
+      return "";
+    }
+  }
+
+  async captureScreenSnippet(width: number = 320, height: number = 190, x?: number, y?: number): Promise<string | null> {
+    try {
+      return await invoke<string>("capture_screen_snippet", {
+        x: x ?? null,
+        y: y ?? null,
+        width,
+        height,
+      });
     } catch {
       return null;
     }
@@ -331,6 +403,23 @@ class AppBridge {
       await invoke("db_delete_reminder", { id });
     } catch {}
   }
+}
+
+export interface AudioSessionInfo {
+  pid: number;
+  app_name: string;
+  display_name: string;
+  percent: number;
+  muted: boolean;
+  is_active: boolean;
+}
+
+export interface PrivacyState {
+  mic_active: boolean;
+  cam_active: boolean;
+  mic_apps: string[];
+  cam_apps: string[];
+  mic_muted: boolean;
 }
 
 export interface WalkableWindow {

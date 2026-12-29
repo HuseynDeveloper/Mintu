@@ -6,7 +6,8 @@
  * - Perk-up on user activity return (stretches awake)
  */
 
-import { AnimationController } from "../AnimationController";
+import { AnimationController } from "../AnimationController.ts";
+import { eventBus } from "../../core/EventBus.ts";
 
 export class BehaviorScheduler {
   private controller: AnimationController;
@@ -19,8 +20,10 @@ export class BehaviorScheduler {
   private sleepTimeoutMs: number = 35000;
   private isNotificationActive: boolean = false;
   private isMusicPlaying: boolean = false;
+  private isTypingActive: boolean = false;
   private stateBeforeNotification: string | null = null;
   private notificationDismissTimer: any = null;
+  private typingResetTimer: any = null;
 
   constructor(controller: AnimationController, isFreeMode: boolean = false) {
     this.controller = controller;
@@ -39,16 +42,52 @@ export class BehaviorScheduler {
   setMusicPlaying(playing: boolean): void {
     const wasPlaying = this.isMusicPlaying;
     this.isMusicPlaying = playing;
+    if (this.isTypingActive) return; // Don't clobber active typing animation on 1s media ticks
     if (playing) {
       this.lastActivityTime = Date.now();
       const cur = this.controller.getStateName();
-      if (cur !== "dragged" && cur !== "alert") {
+      if (cur !== "dragged" && cur !== "alert" && cur !== "dance") {
         this.controller.setState("dance", 0.25);
       }
     } else if (wasPlaying && this.controller.getStateName() === "dance") {
       this.controller.setState("idle", 0.3);
       this.scheduleNextDecision(4000);
     }
+  }
+
+  public onTypingPulse(): void {
+    if (this.isNotificationActive) return;
+    this.lastActivityTime = Date.now();
+
+    const currentState = this.controller.getStateName();
+    if (currentState === "dragged") return;
+
+    if (!this.isTypingActive) {
+      this.isTypingActive = true;
+      eventBus.emit("pet:typing-state", true);
+    }
+
+    if (currentState !== "typing") {
+      this.controller.setState("typing", 0.15);
+    }
+
+    if (this.typingResetTimer) {
+      clearTimeout(this.typingResetTimer);
+    }
+
+    this.typingResetTimer = setTimeout(() => {
+      this.typingResetTimer = null;
+      this.isTypingActive = false;
+      eventBus.emit("pet:typing-state", false);
+      if (this.controller.getStateName() === "typing") {
+        if (this.isMusicPlaying) {
+          this.controller.setState("dance", 0.25);
+        } else {
+          this.controller.setState("idle", 0.3);
+          this.scheduleNextDecision(4000);
+        }
+      }
+    }, 4500);
   }
 
   /**
@@ -126,6 +165,12 @@ export class BehaviorScheduler {
     const now = Date.now();
     const currentState = this.controller.getStateName();
 
+    // Never interrupt active typing with music dance or idle wander
+    if (this.isTypingActive || currentState === "typing") {
+      this.lastActivityTime = now;
+      return;
+    }
+
     // 0. While music is playing, keep dancing continuously until track ends/pauses
     if (this.isMusicPlaying) {
       this.lastActivityTime = now;
@@ -146,18 +191,20 @@ export class BehaviorScheduler {
       now - this.lastActivityTime > this.sleepTimeoutMs &&
       currentState !== "sleep" &&
       currentState !== "dragged" &&
-      currentState !== "headphones-focus"
+      currentState !== "headphones-focus" &&
+      currentState !== "typing"
     ) {
       this.controller.setState("sleep", 0.6);
       return;
     }
 
-    // 2. If asleep, dragged, waking, or focused in headphones, don't trigger random wanderings
+    // 2. If asleep, dragged, waking, focused, or typing, don't trigger random wanderings
     if (
       currentState === "sleep" ||
       currentState === "dragged" ||
       currentState === "wake" ||
-      currentState === "headphones-focus"
+      currentState === "headphones-focus" ||
+      currentState === "typing"
     ) {
       return;
     }

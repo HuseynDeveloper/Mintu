@@ -3,7 +3,7 @@
  * Pure event-driven desktop pet mood state (music, focus timer, notifications, idle).
  */
 
-import { eventBus } from "../core/EventBus";
+import { eventBus } from "../core/EventBus.ts";
 
 export type PetMood =
   | "calm"
@@ -30,6 +30,7 @@ export class MoodManager {
   private lastActiveTimestamp: number = Date.now();
   private lastHappyHopTimestamp: number = 0;
   private isMusicPlaying: boolean = false;
+  private isTypingActive: boolean = false;
   private idleCheckTimer: number | null = null;
 
   constructor() {
@@ -39,6 +40,7 @@ export class MoodManager {
   }
 
   private loadSettings(): void {
+    if (typeof localStorage === "undefined") return;
     const savedEnabled = localStorage.getItem("mintu_mood_enabled");
     if (savedEnabled !== null) {
       this.moodEnabled = savedEnabled === "true";
@@ -55,7 +57,9 @@ export class MoodManager {
 
   public setMoodEnabled(enabled: boolean): void {
     this.moodEnabled = enabled;
-    localStorage.setItem("mintu_mood_enabled", String(enabled));
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("mintu_mood_enabled", String(enabled));
+    }
     if (!enabled) {
       this.setMood("calm", "Mood system disabled by user", true);
     }
@@ -67,7 +71,9 @@ export class MoodManager {
 
   public setQuietMode(quiet: boolean): void {
     this.quietMode = quiet;
-    localStorage.setItem("mintu_quiet_mode", String(quiet));
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("mintu_quiet_mode", String(quiet));
+    }
   }
 
   public getMoodState(): MoodState {
@@ -87,7 +93,7 @@ export class MoodManager {
   }
 
   private applyMoodAnimation(mood: PetMood): void {
-    if (!this.moodEnabled) return;
+    if (!this.moodEnabled || this.isTypingActive) return;
     let targetPose = "idle";
     switch (mood) {
       case "calm": targetPose = "idle"; break;
@@ -102,7 +108,7 @@ export class MoodManager {
   }
 
   public triggerHappyHop(reason: string = "Happy reaction"): void {
-    if (!this.moodEnabled) return;
+    if (!this.moodEnabled || this.isTypingActive) return;
     const now = Date.now();
     if (now - this.lastHappyHopTimestamp < 25000) return;
     this.lastHappyHopTimestamp = now;
@@ -132,7 +138,9 @@ export class MoodManager {
   private setupEventListeners(): void {
     const syncMusic = (state: any) => {
       const playing = Boolean(state && state.is_playing);
+      if (playing === this.isMusicPlaying) return;
       this.isMusicPlaying = playing;
+      if (this.isTypingActive) return;
       if (playing) {
         this.lastActiveTimestamp = Date.now();
         this.setMood("proud", "Dancing to music");
@@ -140,6 +148,13 @@ export class MoodManager {
         this.setMood("calm", "Music paused");
       }
     };
+
+    eventBus.on("pet:typing-state", (active) => {
+      this.isTypingActive = Boolean(active);
+      if (this.isTypingActive) {
+        this.lastActiveTimestamp = Date.now();
+      }
+    });
 
     eventBus.on("media-state-changed", syncMusic);
     eventBus.on("music:ambient-update", syncMusic);
@@ -156,6 +171,7 @@ export class MoodManager {
   }
 
   private startIdleMonitor(): void {
+    if (typeof window === "undefined") return;
     if (this.idleCheckTimer) clearInterval(this.idleCheckTimer);
     this.idleCheckTimer = window.setInterval(() => {
       if (!this.moodEnabled || this.isMusicPlaying) return;

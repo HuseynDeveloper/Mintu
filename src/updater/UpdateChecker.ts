@@ -17,7 +17,7 @@ export interface UpdateInfo {
 }
 
 export class UpdateChecker {
-  public static readonly CURRENT_VERSION = "0.2.4";
+  public static readonly CURRENT_VERSION = "0.2.6";
   public static readonly GITHUB_REPO = "HuseynDeveloper/Mintu";
 
   public getCurrentVersion(): string {

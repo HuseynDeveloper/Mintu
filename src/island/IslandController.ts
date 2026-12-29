@@ -11,6 +11,7 @@ import { IslandContentRenderer, NotificationPayload } from "./IslandContent";
 import { eventBus } from "../core/EventBus";
 import { appBridge } from "../core/AppBridge";
 import { timerEngine } from "../modules/timer/TimerEngine";
+import { MusicAmbientParticles } from "./MusicAmbientParticles.ts";
 
 export interface IslandDimensions {
   width: number;
@@ -29,17 +30,22 @@ export const IslandDimensionsPresets: Record<string, IslandDimensions> = {
   expanded: { width: 408, height: 472, radius: 28 },
   timer: { width: 340, height: 54, radius: 27 },
   music: { width: 356, height: 58, radius: 28 },
-  "music-expanded": { width: 384, height: 184, radius: 28 },
+  "music-expanded": { width: 396, height: 236, radius: 28 },
   volume: { width: 292, height: 48, radius: 24 },
   hud: { width: 318, height: 50, radius: 25 },
   shelf: { width: 388, height: 236, radius: 26 },
   clipboard: { width: 408, height: 282, radius: 26 },
   memo: { width: 424, height: 272, radius: 26 },
+  mixer: { width: 396, height: 268, radius: 26 },
+  privacy: { width: 364, height: 64, radius: 28 },
+  translate: { width: 418, height: 222, radius: 26 },
+  pin: { width: 384, height: 254, radius: 26 },
 };
 
 export class IslandController {
   public readonly el: HTMLElement;
   public readonly ambientGlowEl: HTMLElement;
+  public readonly musicParticles: MusicAmbientParticles;
   public readonly content: IslandContentRenderer;
   private petRenderer: PetRenderer;
   private animController: AnimationController;
@@ -63,6 +69,8 @@ export class IslandController {
     this.ambientGlowEl.style.height = "44px";
     this.ambientGlowEl.style.borderRadius = "22px";
 
+    this.musicParticles = new MusicAmbientParticles();
+
     this.el = document.createElement("div");
     this.el.className = "mintu-island";
     this.el.style.width = "172px";
@@ -73,7 +81,7 @@ export class IslandController {
 
     // Wire content dynamic resize & collapse
     this.content.onRequestResize = (w: number, h: number) => {
-      if (this.currentState.startsWith("expanded") || this.currentState === "translate") {
+      if (this.currentState.startsWith("expanded") || this.currentState === "translate" || this.currentState === "music-expanded" || this.currentState === "mixer") {
         this.springWidth.setTarget(w);
         this.springHeight.setTarget(h);
       }
@@ -94,6 +102,10 @@ export class IslandController {
           this.currentState === "shelf" ||
           this.currentState === "clipboard" ||
           this.currentState === "memo" ||
+          this.currentState === "mixer" ||
+          this.currentState === "privacy" ||
+          this.currentState === "translate" ||
+          this.currentState === "pin" ||
           this.currentState === "volume" ||
           this.currentState === "hud" ||
           this.currentState === "context" ||
@@ -113,6 +125,13 @@ export class IslandController {
     // Listen to state transition requests from ActivityManager or other modules
     eventBus.on("island:request-state", (state: string) => {
       this.setState(state);
+    });
+
+    eventBus.on("island:idle-badges-changed", () => {
+      if (this.currentState === "idle" || this.currentState === "peek") {
+        const base = IslandDimensionsPresets[this.currentState] || IslandDimensionsPresets.idle;
+        this.springWidth.setTarget(this.content.getDesiredIdleWidth(base.width));
+      }
     });
 
     eventBus.on("settings:outside-behavior-changed", () => {
@@ -164,7 +183,11 @@ export class IslandController {
         target.closest(".slot-music-expanded") ||
         target.closest(".slot-volume") ||
         target.closest(".slot-hud") ||
-        target.closest(".slot-memo")
+        target.closest(".slot-memo") ||
+        target.closest(".slot-mixer") ||
+        target.closest(".slot-privacy") ||
+        target.closest(".slot-translate") ||
+        target.closest(".slot-pin")
       ) {
         return;
       }
@@ -175,7 +198,11 @@ export class IslandController {
       }
 
       if (this.currentState === "idle" || this.currentState === "peek") {
-        this.setState("expanded");
+        if (this.content.hasMusicSession()) {
+          this.setState("music-expanded");
+        } else {
+          this.setState("expanded");
+        }
       } else if (this.currentState === "music") {
         this.setState("music-expanded");
       } else if (this.currentState === "collapsed") {
@@ -226,7 +253,11 @@ export class IslandController {
     this.currentState = name;
 
     const targetDims = IslandDimensionsPresets[name] || IslandDimensionsPresets.idle;
-    this.springWidth.setTarget(targetDims.width);
+    const targetWidth =
+      name === "idle" || name === "peek"
+        ? this.content.getDesiredIdleWidth(targetDims.width)
+        : targetDims.width;
+    this.springWidth.setTarget(targetWidth);
     this.springHeight.setTarget(targetDims.height);
     this.springRadius.setTarget(targetDims.radius);
 
@@ -237,8 +268,19 @@ export class IslandController {
     // Sync Pet state to Island state
     this.syncPetToIslandState(name);
 
-    if (name.startsWith("expanded") || name === "memo" || name === "shelf" || name === "clipboard") {
-      appBridge.focusMainWindow();
+    if (
+      name.startsWith("expanded") ||
+      name === "memo" ||
+      name === "shelf" ||
+      name === "clipboard" ||
+      name === "mixer" ||
+      name === "translate" ||
+      name === "pin" ||
+      name === "music-expanded"
+    ) {
+      requestAnimationFrame(() => {
+        appBridge.focusMainWindow();
+      });
     }
 
     if (prev) {
@@ -338,6 +380,15 @@ export class IslandController {
       case "memo":
         this.animController.setState("think", 0.3);
         break;
+      case "mixer":
+        this.animController.setState("curious", 0.25);
+        break;
+      case "privacy":
+        this.animController.setState("alert", 0.2);
+        break;
+      case "pin":
+        this.animController.setState("curious", 0.25);
+        break;
       default:
         this.animController.setState("idle");
     }
@@ -394,7 +445,8 @@ export class IslandController {
 
   public setMusicAmbient(media: { is_playing?: boolean; title?: string; artist?: string; thumbnail_base64?: string | null }): void {
     if (!media || !media.is_playing) {
-      this.ambientGlowEl.classList.remove("active", "shockwave");
+      this.ambientGlowEl.classList.remove("active");
+      this.musicParticles.setPlaying(false);
       return;
     }
 
@@ -403,51 +455,48 @@ export class IslandController {
       this.currentTrackTitle = media.title;
     }
 
-    if (media.thumbnail_base64 && media.thumbnail_base64.length > 50) {
-      const bgUrl = media.thumbnail_base64.startsWith("data:")
-        ? media.thumbnail_base64
-        : `data:image/jpeg;base64,${media.thumbnail_base64}`;
-      this.ambientGlowEl.style.backgroundImage = `url("${bgUrl}")`;
-      this.ambientGlowEl.style.background = "";
-    } else {
-      const hash = (media.title || "Music").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0);
-      const hue1 = hash % 360;
-      const hue2 = (hash + 120) % 360;
-      this.ambientGlowEl.style.backgroundImage = "none";
-      this.ambientGlowEl.style.background = `radial-gradient(circle at 50% 50%, hsl(${hue1}, 85%, 55%), hsl(${hue2}, 90%, 45%))`;
+    if (isNewTrack || !this.currentTrackTitle) {
+      this.musicParticles.updateAlbumArt(media.thumbnail_base64);
     }
+    this.musicParticles.setPlaying(true);
 
+    const [r, g, b] = this.musicParticles.getPrimaryRgb();
+    this.ambientGlowEl.style.backgroundImage = "none";
+    this.ambientGlowEl.style.background = `radial-gradient(ellipse at 50% 50%, rgba(${r}, ${g}, ${b}, 0.35) 0%, rgba(${r}, ${g}, ${b}, 0) 75%)`;
     this.ambientGlowEl.classList.add("active");
-
-    if (isNewTrack) {
-      this.ambientGlowEl.classList.remove("shockwave");
-      void this.ambientGlowEl.offsetWidth; // Force CSS reflow
-      this.ambientGlowEl.classList.add("shockwave");
-      // Apple-style fluid spring pulse & morph on music start/track change
-      this.springWidth.velocity = 140;
-      this.springHeight.velocity = 60;
-    }
   }
 
+  private lastRenderedW: number = -1;
+  private lastRenderedH: number = -1;
+  private lastRenderedR: number = -1;
+
   update(dtSec: number): void {
-    this.springWidth.update(dtSec);
-    this.springHeight.update(dtSec);
-    this.springRadius.update(dtSec);
+    const settledW = this.springWidth.update(dtSec);
+    const settledH = this.springHeight.update(dtSec);
+    const settledR = this.springRadius.update(dtSec);
 
-    const w = this.springWidth.value;
-    const h = this.springHeight.value;
-    const r = this.springRadius.value;
+    const w = settledW ? Math.round(this.springWidth.value) : Math.round(this.springWidth.value * 2) / 2;
+    const h = settledH ? Math.round(this.springHeight.value) : Math.round(this.springHeight.value * 2) / 2;
+    const r = settledR ? Math.round(this.springRadius.value) : Math.round(this.springRadius.value * 2) / 2;
 
-    const wStr = `${w.toFixed(1)}px`;
-    const hStr = `${h.toFixed(1)}px`;
-    const rStr = `${r.toFixed(1)}px`;
+    if (w !== this.lastRenderedW || h !== this.lastRenderedH || r !== this.lastRenderedR) {
+      this.lastRenderedW = w;
+      this.lastRenderedH = h;
+      this.lastRenderedR = r;
 
-    this.el.style.width = wStr;
-    this.el.style.height = hStr;
-    this.el.style.borderRadius = rStr;
+      const wStr = `${w}px`;
+      const hStr = `${h}px`;
+      const rStr = `${r}px`;
 
-    this.ambientGlowEl.style.width = wStr;
-    this.ambientGlowEl.style.height = hStr;
-    this.ambientGlowEl.style.borderRadius = rStr;
+      this.el.style.width = wStr;
+      this.el.style.height = hStr;
+      this.el.style.borderRadius = rStr;
+
+      this.ambientGlowEl.style.width = wStr;
+      this.ambientGlowEl.style.height = hStr;
+      this.ambientGlowEl.style.borderRadius = rStr;
+
+      this.musicParticles.setIslandBounds(w, h);
+    }
   }
 }

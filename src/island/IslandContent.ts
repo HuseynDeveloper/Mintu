@@ -29,8 +29,12 @@ import { soundEngine, AmbientSoundMode } from "../core/SoundEngine";
 import { weatherService, WeatherSnapshot } from "../core/WeatherService";
 import { tryEvaluateInline } from "../core/InlineEvaluator";
 import { wellnessManager } from "../productivity/WellnessManager";
-import { i18n, SupportedLanguage } from "../core/i18n";
+import { i18n, SupportedLanguage, SUPPORTED_LANGUAGES } from "../core/i18n";
 import { dailyRecapManager } from "../productivity/DailyRecap";
+import { QrGenerator, copyToClipboard, showQrShareModal } from "../modules/qr/QrGenerator";
+import { flappyMintu } from "../modules/minigame/FlappyMintu";
+import { translateText } from "../modules/translate/TranslateService";
+import { SHOP_CATALOG } from "../gamification/XPManager";
 
 export interface NotificationPayload {
   icon?: string;
@@ -47,6 +51,7 @@ interface ShelfFileItem {
   name: string;
   ext: string;
   addedAt: number;
+  size?: number;
 }
 
 const MEMO_STORAGE_KEY = "mintu_quick_memo_v1";
@@ -84,12 +89,27 @@ export class IslandContentRenderer {
   private slotShelf!: HTMLElement;
   private slotClipboard!: HTMLElement;
   private slotMemo!: HTMLElement;
+  private slotMixer!: HTMLElement;
+  private slotPrivacy!: HTMLElement;
+  private slotTranslate!: HTMLElement;
+  private slotPin!: HTMLElement;
 
   private memoTextarea!: HTMLTextAreaElement;
   private idleMusicWave!: HTMLElement;
   private idlePowerBadge!: HTMLElement;
   private idleWeatherBadge!: HTMLElement;
   private idleNetBadge!: HTMLElement;
+  private idlePrivacyDots!: HTMLElement;
+  private privMicDot!: HTMLElement;
+  private privCamDot!: HTMLElement;
+
+  private isMusicMixerOpen: boolean = false;
+  private lastPrivacyState: { mic_active: boolean; cam_active: boolean; mic_apps: string[]; cam_apps: string[]; mic_muted: boolean } = {
+    mic_active: false, cam_active: false, mic_apps: [], cam_apps: [], mic_muted: false,
+  };
+  private currentTranslateTarget: string = i18n.getLang();
+  private lastTranslatedOutput: string = "";
+  private lastSystemNetState: { connected: boolean; downKbps: number; pingMs?: number | null } | null = null;
 
   private currentNotification: NotificationPayload | null = null;
   private clockEl!: HTMLElement;
@@ -102,6 +122,8 @@ export class IslandContentRenderer {
   private focusTickTimer: number | null = null;
 
   private isMusicPlaying: boolean = false;
+  private hasActiveMediaSession: boolean = false;
+  private isTypingActive: boolean = false;
   private mediaPositionMs: number = 0;
   private mediaDurationMs: number = 0;
   private mediaLastUpdateMs: number = 0;
@@ -165,6 +187,8 @@ export class IslandContentRenderer {
     moduleRegistry.register(timerModule);
     moduleRegistry.register(statusModule);
 
+    let prevTimerState = timerEngine.getState();
+    let prevTimerMode = timerEngine.getMode();
     timerEngine.subscribe(() => {
       if (this.currentSlotName === "timer") {
         timerModule.renderCompact(this.slotTimer, {
@@ -172,6 +196,18 @@ export class IslandContentRenderer {
         });
       }
       this.syncHubTimerUI();
+
+      const curState = timerEngine.getState();
+      const curMode = timerEngine.getMode();
+      const studyActive = curState === "running" && (curMode === "countdown" || curMode === "pomodoro");
+      eventBus.emit("timer:study-buddy", studyActive);
+
+      if (prevTimerState === "running" && curState === "finished" && prevTimerMode !== "stopwatch") {
+        eventBus.emit("top-glow", { tone: "mint", ms: 2600 });
+        eventBus.emit("pet:study-complete", {});
+      }
+      prevTimerState = curState;
+      prevTimerMode = curMode;
     });
   }
 
@@ -192,7 +228,12 @@ export class IslandContentRenderer {
           <div class="idle-clock">10:42</div>
           <div class="idle-weather-badge" id="idle-weather-badge" style="display: none;"></div>
           <div class="idle-net-badge" id="idle-net-badge" style="display: none;"></div>
+          <div class="idle-privacy-dots" id="idle-privacy-dots" style="display: none;" title="Kamera / Mikrofon">
+            <span class="priv-dot mic-dot" id="priv-mic-dot" style="display: none;"></span>
+            <span class="priv-dot cam-dot" id="priv-cam-dot" style="display: none;"></span>
+          </div>
           <div class="idle-music-wave" id="idle-music-wave" style="display: none;" title="Music playing">
+            <span class="wave-bar"></span>
             <span class="wave-bar"></span>
             <span class="wave-bar"></span>
             <span class="wave-bar"></span>
@@ -338,6 +379,10 @@ export class IslandContentRenderer {
           <div class="pet-hub-actions-grid">
             <button class="pet-hub-action" id="btn-pet-chase">Chase Cursor</button>
             <button class="pet-hub-action" id="btn-pet-star">Drop Star</button>
+            <button class="pet-hub-action" id="btn-pet-ball">Throw Ball</button>
+            <button class="pet-hub-action" id="btn-pet-snack">Toss Snack</button>
+            <button class="pet-hub-action" id="btn-pet-plane">Paper Plane</button>
+            <button class="pet-hub-action" id="btn-pet-perch">Sit on Window</button>
             <button class="pet-hub-action" id="btn-pet-dance">Dance</button>
             <button class="pet-hub-action" id="btn-pet-sleep">Sleep</button>
             <button class="pet-hub-action" id="btn-pet-free">Desktop Mode</button>
@@ -404,7 +449,9 @@ export class IslandContentRenderer {
               </div>
             </div>
             <div class="pet-hub-presets">
-              <button class="pet-hub-chip" data-timer-min="5">5m</button>
+              <button class="pet-hub-chip" data-timer-sec="20" title="20-20-20 Eye Rest">20s</button>
+              <button class="pet-hub-chip" data-timer-min="3" title="Tea / Coffee Break">3m</button>
+              <button class="pet-hub-chip" data-timer-min="5" title="Short Break">5m</button>
               <button class="pet-hub-chip" data-timer-min="15">15m</button>
               <button class="pet-hub-chip" data-timer-min="25">25m</button>
               <button class="pet-hub-chip" data-timer-min="45">45m</button>
@@ -453,6 +500,11 @@ export class IslandContentRenderer {
           <div class="pet-hub-actions-grid">
             <button class="pet-hub-action" id="btn-tools-shelf">File Shelf</button>
             <button class="pet-hub-action" id="btn-tools-clipboard">Clipboard</button>
+            <button class="pet-hub-action" id="btn-tools-mixer">Volume Mixer</button>
+            <button class="pet-hub-action" id="btn-tools-translate">Translate (Ctrl+Alt+T)</button>
+            <button class="pet-hub-action" id="btn-tools-snippet">Screen Pin</button>
+            <button class="pet-hub-action" id="btn-tools-minigame">Flappy Mintu</button>
+            <button class="pet-hub-action" id="btn-tools-recap">Daily Recap</button>
             <button class="pet-hub-action" id="btn-tools-tip">Daily Tip</button>
           </div>
         </div>
@@ -469,10 +521,15 @@ export class IslandContentRenderer {
               </div>
             </div>
 
-            <!-- 6 Built-in Pet Skins Switcher -->
+            <!-- 6 Built-in Pet Skins Switcher + Custom PNG Skin Importer -->
             <div class="settings-section-card">
               <div class="settings-card-title" id="lbl-skins-title">Pet Skins</div>
               <div class="skins-picker-grid" id="skins-picker-grid"></div>
+              <div class="skins-custom-row">
+                <button class="pet-hub-btn" id="btn-custom-skin-upload" style="flex:1;">Import Custom PNG</button>
+                <button class="pet-hub-btn" id="btn-custom-skin-clear">Reset</button>
+                <input type="file" id="inp-custom-skin" accept="image/*" style="display:none;" />
+              </div>
             </div>
 
             <!-- Level Progress & Wardrobe Accessories -->
@@ -484,8 +541,18 @@ export class IslandContentRenderer {
               <div class="settings-xp-track">
                 <div class="settings-xp-fill" id="settings-xp-progress-bar" style="width: 0%;"></div>
               </div>
-              <div id="settings-xp-hint" style="font-size: 11px; opacity: 0.7; margin-top: 2px;"></div>
+              <div id="settings-xp-hint" style="font-size: 11.5px; color: #cbd5e1; margin-top: 4px; font-weight: 500; opacity: 0.95;"></div>
               <div class="wardrobe-grid" id="wardrobe-items-grid" style="margin-top: 6px;"></div>
+            </div>
+
+            <!-- Mintu Coin Shop & Daily Quests -->
+            <div class="settings-section-card">
+              <div class="settings-xp-header">
+                <span id="lbl-shop-quests-title" style="font-weight: 600;">Coin Shop & Quests</span>
+                <span id="settings-coins-badge" style="font-size: 11px; color: #fbbf24; font-weight: 700;">30 Coin</span>
+              </div>
+              <div class="daily-quests-list" id="daily-quests-list"></div>
+              <div class="wardrobe-grid" id="xp-shop-grid" style="margin-top: 8px;"></div>
             </div>
 
             <!-- Weather & Atmosphere -->
@@ -493,6 +560,10 @@ export class IslandContentRenderer {
               <div class="settings-row">
                 <label for="setting-weather-toggle" id="lbl-setting-weather">Live Weather in Pill</label>
                 <input type="checkbox" id="setting-weather-toggle" />
+              </div>
+              <div class="settings-row">
+                <label for="setting-net-speed" id="lbl-setting-netspeed">Live Wi-Fi Speed in Pill</label>
+                <input type="checkbox" id="setting-net-speed" checked />
               </div>
               <div class="weather-city-row">
                 <input type="text" id="setting-weather-city" class="settings-input" placeholder="City (e.g. Baku)" />
@@ -523,10 +594,7 @@ export class IslandContentRenderer {
               <div class="settings-row">
                 <label for="setting-language" id="lbl-setting-lang">Language</label>
                 <select id="setting-language" class="settings-select">
-                  <option value="az">Azərbaycan</option>
-                  <option value="en">English</option>
-                  <option value="tr">Türkçe</option>
-                  <option value="ru">Русский</option>
+                  ${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}">${escapeHtml(l.label)}</option>`).join("")}
                 </select>
               </div>
 
@@ -546,11 +614,6 @@ export class IslandContentRenderer {
               </div>
 
               <div class="settings-row">
-                <label for="setting-net-speed" id="lbl-setting-netspeed">Live Network Speed in Pill</label>
-                <input type="checkbox" id="setting-net-speed" />
-              </div>
-
-              <div class="settings-row">
                 <label for="setting-mood-toggle" id="lbl-setting-mood">Pet Mood Reactions</label>
                 <input type="checkbox" id="setting-mood-toggle" checked />
               </div>
@@ -563,6 +626,21 @@ export class IslandContentRenderer {
               <div class="settings-row">
                 <label for="setting-walk-windows" id="lbl-setting-walk">Walk on Open Windows</label>
                 <input type="checkbox" id="setting-walk-windows" checked />
+              </div>
+
+              <div class="settings-row">
+                <label for="setting-mini-buddy" id="lbl-setting-buddy">Mini Companion Buddy</label>
+                <select id="setting-mini-buddy" class="settings-select">
+                  <option value="none" id="opt-buddy-none">None</option>
+                  <option value="fish" id="opt-buddy-fish">Aqua Fish</option>
+                  <option value="cat" id="opt-buddy-cat">Matcha Cat</option>
+                  <option value="star" id="opt-buddy-star">Star Spark</option>
+                </select>
+              </div>
+
+              <div class="settings-row">
+                <label for="setting-edge-glow" id="lbl-setting-edgeglow">Top-Edge Glow Pulse</label>
+                <input type="checkbox" id="setting-edge-glow" checked />
               </div>
 
               <div class="settings-row">
@@ -646,11 +724,41 @@ export class IslandContentRenderer {
             <div class="music-pro-artist" id="music-pro-artist">--</div>
             <div class="music-pro-album" id="music-pro-album"></div>
           </div>
-          <button class="icon-btn" id="btn-music-pro-collapse" title="Compact">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="18 15 12 9 6 15"></polyline>
-            </svg>
-          </button>
+          <div class="music-pro-top-btns" style="display:flex;gap:4px;align-items:center;">
+            <button class="icon-btn" id="btn-music-mixer-toggle" title="App Volume Mixer">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
+                <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line>
+                <line x1="17" y1="16" x2="23" y2="16"></line>
+              </svg>
+            </button>
+            <button class="icon-btn" id="btn-music-pro-collapse" title="Compact">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="18 15 12 9 6 15"></polyline>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <!-- Live Audio Spectrum Visualizer (Milestone 8 - Item 2) -->
+        <div class="music-pro-spectrum" id="music-pro-spectrum">
+          <div class="spectrum-bar" style="height: 4px;"></div>
+          <div class="spectrum-bar" style="height: 8px;"></div>
+          <div class="spectrum-bar" style="height: 14px;"></div>
+          <div class="spectrum-bar" style="height: 18px;"></div>
+          <div class="spectrum-bar" style="height: 22px;"></div>
+          <div class="spectrum-bar" style="height: 16px;"></div>
+          <div class="spectrum-bar" style="height: 19px;"></div>
+          <div class="spectrum-bar" style="height: 12px;"></div>
+          <div class="spectrum-bar" style="height: 17px;"></div>
+          <div class="spectrum-bar" style="height: 21px;"></div>
+          <div class="spectrum-bar" style="height: 11px;"></div>
+          <div class="spectrum-bar" style="height: 6px;"></div>
+        </div>
+        <!-- Synchronized Live Lyrics (Milestone 8 - Item 2) -->
+        <div class="music-pro-lyrics" id="music-pro-lyrics">
+          <div class="lyrics-line-active" id="music-pro-lyrics-active">Musiqi seli ritmle calinir...</div>
         </div>
         <div class="music-pro-progress-wrap">
           <span class="music-pro-time" id="music-pro-elapsed">0:00</span>
@@ -670,6 +778,7 @@ export class IslandContentRenderer {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
           </button>
         </div>
+        <div class="music-app-mixer" id="music-app-mixer" style="display: none;"></div>
       </div>
 
       <!-- SLOT 8: SYSTEM VOLUME & MUTE HUD -->
@@ -686,6 +795,7 @@ export class IslandContentRenderer {
           <div class="volume-bar-fill" id="volume-bar-fill" style="width: 50%;"></div>
         </div>
         <span class="volume-percent-text" id="volume-percent-text">50%</span>
+        <button class="shelf-mini-btn" id="btn-volume-open-mixer" title="App Volume Mixer" style="margin-left:4px;">Mixer</button>
       </div>
 
       <!-- SLOT 9: UNIVERSAL LIVE HUD (BRIGHTNESS / DEVICE / CAPS-NUM / COLOR / GREETING) -->
@@ -744,6 +854,74 @@ export class IslandContentRenderer {
         </div>
         <textarea class="memo-textarea" id="memo-textarea" placeholder="Write a quick note... (auto-saved)"></textarea>
       </div>
+
+      <!-- SLOT 13: PER-APP VOLUME MIXER -->
+      <div class="island-slot slot-mixer">
+        <div class="shelf-header">
+          <div class="shelf-header-left">
+            <span class="shelf-title" id="lbl-mixer-title">App Volume Mixer</span>
+          </div>
+          <div class="shelf-header-actions">
+            <button class="pet-hub-btn" id="btn-mixer-refresh">Refresh</button>
+            <button class="icon-btn" id="btn-mixer-close" title="Close">✕</button>
+          </div>
+        </div>
+        <div class="shelf-drop-zone" id="mixer-scroll">
+          <div class="shelf-empty-state" id="mixer-empty-state">No active audio apps.</div>
+          <div class="mixer-sessions-list" id="mixer-sessions-list"></div>
+        </div>
+      </div>
+
+      <!-- SLOT 14: CAMERA / MIC PRIVACY GUARD BANNER -->
+      <div class="island-slot slot-privacy">
+        <div class="slot-left-pet-anchor"></div>
+        <div class="privacy-banner-body">
+          <div class="privacy-indicators">
+            <span class="priv-pill-badge" id="privacy-banner-badge">Privacy Guard</span>
+            <span class="privacy-apps-label" id="privacy-banner-apps"></span>
+          </div>
+          <div class="privacy-banner-actions">
+            <button class="pet-hub-btn primary" id="btn-privacy-mic-mute">Mute Mic</button>
+            <button class="icon-btn" id="btn-privacy-close" title="Close">✕</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SLOT 15: HIGHLIGHT-TO-TRANSLATE HUD -->
+      <div class="island-slot slot-translate">
+        <div class="slot-left-pet-anchor expanded-pet"></div>
+        <div class="translate-hud-wrap">
+          <div class="translate-header">
+            <span class="shelf-title" id="lbl-translate-title" style="margin-left:52px;">Instant Translate</span>
+            <div class="shelf-header-actions">
+              <select id="translate-target-lang" class="settings-select" style="padding:2px 6px;font-size:11px;">
+                ${SUPPORTED_LANGUAGES.map((l) => `<option value="${l.code}">${escapeHtml(l.shortLabel)}</option>`).join("")}
+              </select>
+              <button class="pet-hub-btn primary" id="btn-translate-copy">Copy</button>
+              <button class="icon-btn" id="btn-translate-close" title="Close">✕</button>
+            </div>
+          </div>
+          <div class="translate-source-box" id="translate-source-box">...</div>
+          <div class="translate-result-box" id="translate-result-box">...</div>
+        </div>
+      </div>
+
+      <!-- SLOT 16: PINNED SCREEN SNIPPET -->
+      <div class="island-slot slot-pin">
+        <div class="shelf-header">
+          <div class="shelf-header-left">
+            <span class="shelf-title" id="lbl-pin-title">Screen Pin</span>
+          </div>
+          <div class="shelf-header-actions">
+            <button class="pet-hub-btn" id="btn-pin-retake">Retake</button>
+            <button class="icon-btn" id="btn-pin-close" title="Close">✕</button>
+          </div>
+        </div>
+        <div class="pin-image-wrap" id="pin-image-wrap">
+          <img id="pin-snippet-img" class="pin-snippet-img" style="display:none;" />
+          <div id="pin-empty-hint" class="shelf-empty-state"></div>
+        </div>
+      </div>
     `;
 
     this.slotCollapsed = this.container.querySelector(".slot-collapsed")!;
@@ -758,6 +936,10 @@ export class IslandContentRenderer {
     this.slotShelf = this.container.querySelector(".slot-shelf")!;
     this.slotClipboard = this.container.querySelector(".slot-clipboard")!;
     this.slotMemo = this.container.querySelector(".slot-memo")!;
+    this.slotMixer = this.container.querySelector(".slot-mixer")!;
+    this.slotPrivacy = this.container.querySelector(".slot-privacy")!;
+    this.slotTranslate = this.container.querySelector(".slot-translate")!;
+    this.slotPin = this.container.querySelector(".slot-pin")!;
 
     this.memoTextarea = this.slotMemo.querySelector("#memo-textarea") as HTMLTextAreaElement;
     this.clockEl = this.slotIdle.querySelector(".idle-clock")!;
@@ -765,6 +947,9 @@ export class IslandContentRenderer {
     this.idlePowerBadge = this.slotIdle.querySelector("#idle-power-badge")!;
     this.idleWeatherBadge = this.slotIdle.querySelector("#idle-weather-badge")!;
     this.idleNetBadge = this.slotIdle.querySelector("#idle-net-badge")!;
+    this.idlePrivacyDots = this.slotIdle.querySelector("#idle-privacy-dots")!;
+    this.privMicDot = this.slotIdle.querySelector("#priv-mic-dot")!;
+    this.privCamDot = this.slotIdle.querySelector("#priv-cam-dot")!;
   }
 
   private setupHandlers(): void {
@@ -876,6 +1061,30 @@ export class IslandContentRenderer {
       eventBus.emit("pet:drop-star", {});
     });
 
+    this.slotExpanded.querySelector("#btn-pet-ball")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
+      eventBus.emit("pet:throw-ball", {});
+    });
+
+    this.slotExpanded.querySelector("#btn-pet-snack")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
+      eventBus.emit("pet:toss-snack", {});
+    });
+
+    this.slotExpanded.querySelector("#btn-pet-plane")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
+      eventBus.emit("pet:throw-plane", {});
+    });
+
+    this.slotExpanded.querySelector("#btn-pet-perch")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
+      eventBus.emit("pet:perch-window", {});
+    });
+
     eventBus.on("pet:star-caught", () => {
       this.refreshDailyRecapUI();
       this.updateLevelBadge();
@@ -920,15 +1129,15 @@ export class IslandContentRenderer {
         e.stopPropagation();
         const clean = calcResBtn.textContent?.replace(/^=\s*/, "") || "";
         if (!clean) return;
-        try {
-          await navigator.clipboard.writeText(clean);
+        const ok = await copyToClipboard(clean);
+        if (ok) {
           soundEngine.playCuteChirp("click");
           calcResBtn.textContent = i18n.t().petHub.shelfCopied;
           setTimeout(() => {
             const again = tryEvaluateInline(calcInput.value);
             if (again) calcResBtn.textContent = again;
           }, 1100);
-        } catch {}
+        }
       });
     }
 
@@ -984,6 +1193,35 @@ export class IslandContentRenderer {
       e.stopPropagation();
       eventBus.emit("island:request-state", "clipboard");
     });
+    this.slotExpanded.querySelector("#btn-tools-mixer")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      eventBus.emit("island:request-state", "mixer");
+    });
+    this.slotExpanded.querySelector("#btn-tools-translate")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.triggerTranslateSelection();
+    });
+    this.slotExpanded.querySelector("#btn-tools-snippet")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.triggerPinSnippet();
+    });
+    this.slotExpanded.querySelector("#btn-tools-minigame")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      flappyMintu.open();
+    });
+    this.slotExpanded.querySelector("#btn-tools-recap")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const h = i18n.t().petHub;
+      const stats = dailyRecapManager.getTodayStats();
+      const md = dailyRecapManager.generateRecapMarkdown(xpManager.getProgress().level);
+      await appBridge.writeClipboardText(md);
+      soundEngine.playCuteChirp("happy");
+      this.showCustomHud(
+        `<div class="hud-device-row"><span class="hud-text-main">${escapeHtml(h.eveningRecapTitle)}: ${stats.focusMinutes}m | +${stats.xpEarned} XP (${escapeHtml(h.shelfCopied)})</span></div>`,
+        3800,
+        "happy"
+      );
+    });
     this.slotExpanded.querySelector("#btn-tools-tip")?.addEventListener("click", (e) => {
       e.stopPropagation();
       this.showRandomDailyTip();
@@ -1031,11 +1269,14 @@ export class IslandContentRenderer {
       this.syncHubTimerUI();
     });
 
-    this.slotExpanded.querySelectorAll<HTMLButtonElement>("[data-timer-min]").forEach((btn) => {
+    this.slotExpanded.querySelectorAll<HTMLButtonElement>("[data-timer-min], [data-timer-sec]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        const mins = Number(btn.dataset.timerMin || 25);
-        timerEngine.startCountdown(mins * 60, `${mins}m Focus`, true);
+        const secs = btn.dataset.timerSec
+          ? Number(btn.dataset.timerSec)
+          : Number(btn.dataset.timerMin || 25) * 60;
+        const label = btn.dataset.timerSec ? `${secs}s Rest` : `${Math.round(secs / 60)}m Focus`;
+        timerEngine.startCountdown(secs, label, true);
         soundEngine.playCuteChirp("happy");
         this.syncHubTimerUI();
       });
@@ -1074,11 +1315,42 @@ export class IslandContentRenderer {
     this.slotMusic.querySelector("#music-btn-prev")?.addEventListener("click", prevTrack);
     this.slotMusic.querySelector("#music-btn-next")?.addEventListener("click", nextTrack);
 
+    // Clicking compact music bar expands to full Now Playing Pro
+    this.slotMusic.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest(".music-btn")) return;
+      e.stopPropagation();
+      eventBus.emit("island:request-state", "music-expanded");
+    });
+
+    // Clicking mini music wave on idle pill expands to full music player
+    this.idleMusicWave?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      eventBus.emit("island:request-state", "music-expanded");
+    });
+
     this.slotMusicExpanded.querySelector("#music-pro-play")?.addEventListener("click", togglePlay);
     this.slotMusicExpanded.querySelector("#music-pro-prev")?.addEventListener("click", prevTrack);
     this.slotMusicExpanded.querySelector("#music-pro-next")?.addEventListener("click", nextTrack);
+    this.slotMusicExpanded.querySelector("#btn-music-mixer-toggle")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      this.isMusicMixerOpen = !this.isMusicMixerOpen;
+      const mixerBox = this.slotMusicExpanded.querySelector("#music-app-mixer") as HTMLElement;
+      if (mixerBox) {
+        mixerBox.style.display = this.isMusicMixerOpen ? "flex" : "none";
+        if (this.isMusicMixerOpen) {
+          await this.renderAppMixer(mixerBox);
+          this.onRequestResize?.(396, 336);
+        } else {
+          this.onRequestResize?.(396, 236);
+        }
+      }
+    });
+
     this.slotMusicExpanded.querySelector("#btn-music-pro-collapse")?.addEventListener("click", (e) => {
       e.stopPropagation();
+      this.isMusicMixerOpen = false;
+      const mixerBox = this.slotMusicExpanded.querySelector("#music-app-mixer") as HTMLElement;
+      if (mixerBox) mixerBox.style.display = "none";
       eventBus.emit("island:request-state", this.isMusicPlaying ? "music" : "idle");
     });
 
@@ -1091,6 +1363,84 @@ export class IslandContentRenderer {
       e.stopPropagation();
       const updated = await appBridge.setSystemVolume(this.lastVolumeState.percent, !this.lastVolumeState.muted);
       if (updated) this.showVolumeHud(updated);
+    });
+    this.slotVolume.querySelector("#btn-volume-open-mixer")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      activityManager.remove("volume_hud_live");
+      eventBus.emit("island:request-state", "mixer");
+    });
+
+    // Mixer slot buttons
+    this.slotMixer.querySelector("#btn-mixer-refresh")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const listEl = this.slotMixer.querySelector("#mixer-sessions-list") as HTMLElement;
+      if (listEl) this.renderAppMixer(listEl, true);
+    });
+    this.slotMixer.querySelector("#btn-mixer-close")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
+    });
+
+    // Privacy dots click -> expand Privacy Guard banner
+    this.idlePrivacyDots.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.renderPrivacyBanner(this.lastPrivacyState);
+      eventBus.emit("island:request-state", "privacy");
+    });
+    this.slotPrivacy.querySelector("#btn-privacy-mic-mute")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const nowMuted = await appBridge.toggleGlobalMicMute();
+      this.lastPrivacyState = { ...this.lastPrivacyState, mic_muted: nowMuted };
+      this.renderPrivacyBanner(this.lastPrivacyState);
+      soundEngine.playCuteChirp("click");
+    });
+    this.slotPrivacy.querySelector("#btn-privacy-close")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      activityManager.remove("privacy_guard_banner");
+      this.onRequestCollapse?.();
+    });
+
+    // Translate HUD handlers
+    const langDrop = this.slotTranslate.querySelector("#translate-target-lang") as HTMLSelectElement;
+    if (langDrop) {
+      langDrop.value = this.currentTranslateTarget;
+      langDrop.addEventListener("change", async (e) => {
+        e.stopPropagation();
+        this.currentTranslateTarget = langDrop.value;
+        const src = (this.slotTranslate.querySelector("#translate-source-box")?.textContent || "").trim();
+        if (src && !src.includes("Ctrl+Alt+T") && src !== "...") {
+          const out = await translateText(src, this.currentTranslateTarget);
+          this.lastTranslatedOutput = out.translatedText;
+          const resBox = this.slotTranslate.querySelector("#translate-result-box");
+          if (resBox) resBox.textContent = out.translatedText;
+        }
+      });
+    }
+    this.slotTranslate.querySelector("#btn-translate-copy")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (!this.lastTranslatedOutput) return;
+      const ok = await copyToClipboard(this.lastTranslatedOutput);
+      if (ok) {
+        soundEngine.playCuteChirp("click");
+        const h = i18n.t().petHub;
+        btn.textContent = h.translateCopied;
+        setTimeout(() => { btn.textContent = i18n.t().petHub.translateCopy; }, 1200);
+      }
+    });
+    this.slotTranslate.querySelector("#btn-translate-close")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
+    });
+
+    // Pin Snippet handlers
+    this.slotPin.querySelector("#btn-pin-retake")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.triggerPinSnippet();
+    });
+    this.slotPin.querySelector("#btn-pin-close")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.onRequestCollapse?.();
     });
 
     // Shelf & Clipboard drawers
@@ -1126,12 +1476,12 @@ export class IslandContentRenderer {
     this.slotMemo.querySelector("#btn-memo-copy")?.addEventListener("click", async (e) => {
       e.stopPropagation();
       const btn = e.currentTarget as HTMLButtonElement;
-      try {
-        await navigator.clipboard.writeText(this.memoTextarea.value);
+      const ok = await copyToClipboard(this.memoTextarea.value);
+      if (ok) {
         soundEngine.playCuteChirp("click");
         btn.textContent = i18n.t().scratchpad.copied;
         setTimeout(() => { btn.textContent = i18n.t().scratchpad.copy; }, 1200);
-      } catch {}
+      }
     });
     this.slotMemo.querySelector("#btn-memo-clear")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1155,10 +1505,8 @@ export class IslandContentRenderer {
       e.stopPropagation();
       const cur = smartClipboard.getCurrentAction();
       if (cur && cur.type === "json") {
-        try {
-          await navigator.clipboard.writeText(JSON.stringify(JSON.parse(cur.content), null, 2));
-          soundEngine.playCuteChirp("happy");
-        } catch {}
+        const ok = await copyToClipboard(JSON.stringify(JSON.parse(cur.content), null, 2));
+        if (ok) soundEngine.playCuteChirp("happy");
       }
       const pill = this.slotExpanded.querySelector("#smart-clipboard-pill") as HTMLElement;
       if (pill) pill.style.display = "none";
@@ -1251,10 +1599,10 @@ export class IslandContentRenderer {
 
     const netCb = this.slotExpanded.querySelector("#setting-net-speed") as HTMLInputElement;
     if (netCb) {
-      netCb.checked = localStorage.getItem("mintu_net_speed_pill") === "on";
+      netCb.checked = localStorage.getItem("mintu_net_speed_pill") !== "off";
       netCb.addEventListener("change", () => {
         localStorage.setItem("mintu_net_speed_pill", netCb.checked ? "on" : "off");
-        if (!netCb.checked && this.idleNetBadge) this.idleNetBadge.style.display = "none";
+        this.renderNetSpeedBadge();
       });
     }
 
@@ -1295,6 +1643,47 @@ export class IslandContentRenderer {
         eventBus.emit("settings:walk-windows-changed", walkCb.checked);
       });
     }
+
+    const buddySel = this.slotExpanded.querySelector("#setting-mini-buddy") as HTMLSelectElement;
+    if (buddySel) {
+      buddySel.value = localStorage.getItem("mintu_mini_buddy_type") || "none";
+      buddySel.addEventListener("change", () => {
+        localStorage.setItem("mintu_mini_buddy_type", buddySel.value);
+        eventBus.emit("pet:buddy-changed", buddySel.value as "none" | "fish" | "cat" | "star");
+      });
+    }
+
+    const edgeGlowCb = this.slotExpanded.querySelector("#setting-edge-glow") as HTMLInputElement;
+    if (edgeGlowCb) {
+      edgeGlowCb.checked = localStorage.getItem("mintu_edge_glow") !== "off";
+      edgeGlowCb.addEventListener("change", () => {
+        localStorage.setItem("mintu_edge_glow", edgeGlowCb.checked ? "on" : "off");
+        eventBus.emit("settings:edge-glow-changed", edgeGlowCb.checked);
+      });
+    }
+
+    const inpCustomSkin = this.slotExpanded.querySelector("#inp-custom-skin") as HTMLInputElement | null;
+    this.slotExpanded.querySelector("#btn-custom-skin-upload")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      inpCustomSkin?.click();
+    });
+    inpCustomSkin?.addEventListener("change", async () => {
+      const file = inpCustomSkin.files?.[0];
+      if (!file) return;
+      const pngUrl = await skinLoader.compressImageToSkinPng(file);
+      if (pngUrl) {
+        skinLoader.setCustomSkinPng(pngUrl);
+        eventBus.emit("pet:custom-skin-changed", pngUrl);
+        soundEngine.playCuteChirp("level-up");
+      }
+      inpCustomSkin.value = "";
+    });
+    this.slotExpanded.querySelector("#btn-custom-skin-clear")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      skinLoader.setCustomSkinPng(null);
+      eventBus.emit("pet:custom-skin-changed", null);
+      soundEngine.playCuteChirp("click");
+    });
 
     const soundCb = this.slotExpanded.querySelector("#setting-sound-toggle") as HTMLInputElement;
     if (soundCb) {
@@ -1337,6 +1726,9 @@ export class IslandContentRenderer {
           this.currentSlotName === "memo" ||
           this.currentSlotName === "shelf" ||
           this.currentSlotName === "clipboard" ||
+          this.currentSlotName === "mixer" ||
+          this.currentSlotName === "translate" ||
+          this.currentSlotName === "pin" ||
           this.currentSlotName === "music-expanded") &&
         item.type !== "urgent_notif" &&
         item.type !== "volume_hud" &&
@@ -1354,7 +1746,16 @@ export class IslandContentRenderer {
     eventBus.on("gamification:stats-updated", () => {
       this.updateLevelBadge();
       this.renderWardrobe();
+      this.renderShopAndQuests();
+      this.applyIslandTheme();
       this.refreshDailyRecapUI();
+    });
+
+    this.applyIslandTheme();
+    this.renderShopAndQuests();
+
+    eventBus.on("pet:typing-state", (active) => {
+      this.isTypingActive = Boolean(active);
     });
 
     // 1-second tick for Focus Timer, Music Pro timeline, and Sleep energy recovery
@@ -1382,9 +1783,24 @@ export class IslandContentRenderer {
       if (b) this.showBrightnessHud(b.percent);
     });
 
-    // Live USB / Audio Device Connect & Disconnect Pop-up (AirPods Style)
+    // Real-time WASAPI Audio Beat reactivity
+    appBridge.listenToEvent<{ peak: number; bass: number }>("audio-beat-level", (beat) => {
+      const lvl = beat ? Math.max(beat.peak || 0, beat.bass || 0) : 0;
+      this.currentBeatLevel = lvl;
+      eventBus.emit("audio:beat-level", { peak: beat?.peak || 0, bass: beat?.bass || 0 });
+    });
+
+    // Live Camera / Microphone Privacy Guard
+    appBridge.listenToEvent<any>("privacy-state-changed", (priv) => {
+      if (priv) this.handlePrivacyUpdate(priv);
+    });
+    appBridge.getPrivacyState().then((priv) => {
+      if (priv) this.handlePrivacyUpdate(priv);
+    });
+
+    // Live USB / Audio Device Connect & Disconnect Pop-up (AirPods Style + Headphone Auto-Pause)
     appBridge.listenToEvent<{ kind: string; name: string; category: string }>("device-event", (ev) => {
-      if (ev && !moodManager.isQuietMode()) this.showDeviceHud(ev);
+      if (ev) this.showDeviceHud(ev);
     });
 
     // Live Caps Lock / Num Lock Pill
@@ -1403,8 +1819,50 @@ export class IslandContentRenderer {
     // Reminder triggered -> chime & refresh list
     appBridge.listenToEvent("reminder:triggered", () => {
       soundEngine.playChime();
+      eventBus.emit("top-glow", { tone: "sky", ms: 2200 });
       this.refreshRemindersList();
     });
+
+    // Downloads Watcher (#2): Mintu delivers newly finished download directly into Notch Shelf
+    appBridge.listenToEvent<{ name: string; path: string; size_bytes: number; ext: string }>(
+      "download-completed",
+      (dl) => {
+        if (!dl || !dl.path) return;
+        this.addShelfFiles([dl.path]);
+        dailyRecapManager.recordFileProcessed();
+        this.refreshDailyRecapUI();
+        eventBus.emit("top-glow", { tone: "mint", ms: 2400 });
+        if (!moodManager.isQuietMode()) {
+          soundEngine.playCuteChirp("happy");
+          const h = i18n.t().petHub;
+          this.showCustomHud(
+            `<div class="hud-device-row"><span class="hud-text-main">${escapeHtml(h.downloadArrived)} ${escapeHtml(dl.name)}</span></div>`,
+            3800,
+            "happy"
+          );
+          eventBus.emit("pet:say", { text: `${h.downloadArrived} ${dl.name}` });
+        }
+      }
+    );
+
+    // Chrome Extension Live Bridge (#7): Syncs tab count, media tabs & direct links
+    appBridge.listenToEvent<{ type: string; count?: number; title?: string; url?: string; playing?: boolean }>(
+      "chrome-extension-event",
+      (extEv) => {
+        if (!extEv) return;
+        eventBus.emit("chrome:ext-event", extEv);
+        if (extEv.type === "link" && extEv.url) {
+          clipboardHistory.add(extEv.url);
+          this.renderClipboardList();
+          eventBus.emit("top-glow", { tone: "sky", ms: 2000 });
+          this.showCustomHud(
+            `<div class="hud-device-row"><span class="hud-text-main">${escapeHtml(extEv.title || extEv.url)}</span></div>`,
+            3200,
+            "happy"
+          );
+        }
+      }
+    );
 
     // Native OS Drag-and-Drop onto Dynamic Island -> Notch File Shelf
     appBridge.listenToEvent<string[]>("notch-drag-enter", () => {
@@ -1504,6 +1962,10 @@ export class IslandContentRenderer {
         else eventBus.emit("island:request-state", "clipboard");
       } else if (action === "color-picker") {
         this.triggerColorPicker();
+      } else if (action === "translate-selection") {
+        this.triggerTranslateSelection();
+      } else if (action === "pin-snippet") {
+        this.triggerPinSnippet();
       }
     });
   }
@@ -1543,8 +2005,22 @@ export class IslandContentRenderer {
   private showDeviceHud(ev: { kind: string; name: string; category: string }): void {
     const h = i18n.t().petHub;
     const isConn = ev.kind === "connected";
+
+    // Auto-pause active music when headphones / Bluetooth audio disconnect
+    let autoPaused = false;
+    if (ev.category === "audio" && !isConn && this.isMusicPlaying) {
+      autoPaused = true;
+      appBridge.mediaTogglePlayPause().catch(() => {});
+    }
+
+    if (moodManager.isQuietMode() && !autoPaused) return;
+
     const label = ev.category === "audio" ? h.audioDevice : h.usbDevice;
-    const statusText = isConn ? h.deviceConnected : h.deviceDisconnected;
+    const statusText = autoPaused
+      ? "Pauza edildi"
+      : isConn
+        ? h.deviceConnected
+        : h.deviceDisconnected;
     const badgeCls = isConn ? "hud-pill-ok" : "hud-pill-warn";
     const iconSvg =
       ev.category === "audio"
@@ -1558,7 +2034,7 @@ export class IslandContentRenderer {
       </div>
     `;
     soundEngine.playCuteChirp(isConn ? "happy" : "click");
-    this.showCustomHud(html, 2600, isConn ? "happy" : "curious");
+    this.showCustomHud(html, autoPaused ? 3200 : 2600, isConn ? "happy" : "alert");
   }
 
   private showLockKeyHud(ev: { key: string; enabled: boolean }): void {
@@ -1581,27 +2057,60 @@ export class IslandContentRenderer {
   private async triggerColorPicker(): Promise<void> {
     const hex = await appBridge.pickCursorColor();
     if (!hex) return;
-    try {
-      await navigator.clipboard.writeText(hex);
-    } catch {}
+    await copyToClipboard(hex);
     soundEngine.playCuteChirp("click");
+    const r = parseInt(hex.slice(1, 3), 16) || 0;
+    const g = parseInt(hex.slice(3, 5), 16) || 0;
+    const b = parseInt(hex.slice(5, 7), 16) || 0;
     const h = i18n.t().petHub;
     const html = `
       <div class="hud-device-row">
         <span class="hud-color-swatch" style="background:${escapeHtml(hex)};"></span>
-        <span class="hud-text-main" style="font-family: Consolas, monospace;">${escapeHtml(hex)}</span>
+        <span class="hud-text-main" style="font-family: Consolas, monospace;">${escapeHtml(hex)} (${r},${g},${b})</span>
         <span class="hud-status-pill hud-pill-ok">${escapeHtml(h.colorCopied)}</span>
       </div>
     `;
-    this.showCustomHud(html, 2600, "happy");
+    eventBus.emit("pet:accessory-changed", "brush");
+    this.showCustomHud(html, 2800, "happy");
+    window.setTimeout(() => {
+      eventBus.emit("pet:accessory-changed", xpManager.getEquippedAccessory());
+    }, 3000);
   }
 
   private scheduleStartupGreeting(): void {
     window.setTimeout(() => {
       if (moodManager.isQuietMode()) return;
-      const hr = new Date().getHours();
+      const now = new Date();
+      const todayKey = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`;
+      const hr = now.getHours();
       const h = i18n.t().petHub;
       const petName = wellnessManager.getPetName();
+      const wSnap = weatherService.getCached();
+      const tempSuffix = wSnap ? ` | ${wSnap.tempC}°C` : "";
+
+      if (hr >= 6 && hr < 12 && localStorage.getItem("mintu_last_morning_date") !== todayKey) {
+        localStorage.setItem("mintu_last_morning_date", todayKey);
+        eventBus.emit("top-glow", { tone: "mint", ms: 2200 });
+        this.showCustomHud(
+          `<div class="hud-device-row"><span class="hud-text-main">${escapeHtml(petName)}: ${escapeHtml(h.morningHello)}${escapeHtml(tempSuffix)}</span></div>`,
+          3800,
+          "happy"
+        );
+        return;
+      }
+
+      if (hr >= 19 && localStorage.getItem("mintu_last_evening_date") !== todayKey) {
+        localStorage.setItem("mintu_last_evening_date", todayKey);
+        const s = dailyRecapManager.getTodayStats();
+        eventBus.emit("top-glow", { tone: "sky", ms: 2200 });
+        this.showCustomHud(
+          `<div class="hud-device-row"><span class="hud-text-main">${escapeHtml(h.eveningRecapTitle)}: ${s.focusMinutes}m | +${s.xpEarned} XP</span></div>`,
+          4200,
+          "happy"
+        );
+        return;
+      }
+
       let msg = h.greetingAfternoon;
       let petState = "happy";
       if (hr >= 5 && hr < 12) msg = h.greetingMorning;
@@ -1612,7 +2121,7 @@ export class IslandContentRenderer {
       }
       const html = `
         <div class="hud-device-row">
-          <span class="hud-text-main">${escapeHtml(petName)}: ${escapeHtml(msg)}</span>
+          <span class="hud-text-main">${escapeHtml(petName)}: ${escapeHtml(msg)}${escapeHtml(tempSuffix)}</span>
         </div>
       `;
       this.showCustomHud(html, 3000, petState);
@@ -1633,8 +2142,8 @@ export class IslandContentRenderer {
         this.showCustomHud(html, 2600, "happy");
       }
 
-      // Late-night cozy auto-sleep after 23:00 if idle & no music
-      if ((now.getHours() >= 23 || now.getHours() < 5) && !this.isMusicPlaying && this.currentSlotName === "idle") {
+      // Late-night cozy auto-sleep after 23:00 if idle, no music & not actively typing
+      if ((now.getHours() >= 23 || now.getHours() < 5) && !this.isMusicPlaying && !this.isTypingActive && this.currentSlotName === "idle") {
         eventBus.emit("pet:action", { type: "state", payload: "sleep" });
       }
 
@@ -1663,6 +2172,32 @@ export class IslandContentRenderer {
     }, 30000);
   }
 
+  public getDesiredIdleWidth(minWidth: number): number {
+    const row = this.slotIdle?.querySelector(".idle-content-row") as HTMLElement | null;
+    if (!row) return minWidth;
+    const rowWidth = Math.ceil(row.scrollWidth || row.getBoundingClientRect().width || 0);
+    // 12px left pad + 44px pet slot + 10px gap + row + 16px right pad
+    return Math.max(minWidth, 12 + 44 + 10 + rowWidth + 16);
+  }
+
+  private renderNetSpeedBadge(): void {
+    const showSpeed = localStorage.getItem("mintu_net_speed_pill") !== "off";
+    const st = this.lastSystemNetState;
+    if (this.idleNetBadge) {
+      this.idleNetBadge.classList.remove("net-offline");
+      if (st && st.connected && showSpeed) {
+        const down = st.downKbps || 0;
+        const speedStr = down >= 1024 ? `${(down / 1024).toFixed(1)} MB/s` : `${Math.round(down)} KB/s`;
+        const pingStr = typeof st.pingMs === "number" ? ` · ${st.pingMs}ms` : "";
+        this.idleNetBadge.textContent = `${speedStr}${pingStr}`;
+        this.idleNetBadge.style.display = "inline-flex";
+      } else {
+        this.idleNetBadge.style.display = "none";
+      }
+    }
+    eventBus.emit("island:idle-badges-changed", {});
+  }
+
   private setupNetworkMonitor(): void {
     const poll = async () => {
       const st = await appBridge.getSystemStatusInfo();
@@ -1677,20 +2212,15 @@ export class IslandContentRenderer {
         this.showCustomHud(html, 2600, online ? "happy" : "alert");
       }
       this.lastOnlineState = online;
-
-      const showSpeed = localStorage.getItem("mintu_net_speed_pill") === "on";
-      if (this.idleNetBadge) {
-        if (showSpeed && online) {
-          const down = st.network_down_kbps || 0;
-          this.idleNetBadge.textContent = down >= 1024 ? `${(down / 1024).toFixed(1)} MB/s` : `${Math.round(down)} KB/s`;
-          this.idleNetBadge.style.display = "inline-flex";
-        } else {
-          this.idleNetBadge.style.display = "none";
-        }
-      }
+      this.lastSystemNetState = {
+        connected: online,
+        downKbps: st.network_down_kbps || 0,
+        pingMs: st.ping_ms,
+      };
+      this.renderNetSpeedBadge();
     };
     poll();
-    this.networkTimer = window.setInterval(poll, 5000);
+    this.networkTimer = window.setInterval(poll, 2000);
   }
 
   // ==========================================
@@ -1794,6 +2324,7 @@ export class IslandContentRenderer {
             <button class="shelf-mini-btn primary" data-act="open" data-idx="${idx}">${escapeHtml(t.shelfOpen)}</button>
             <button class="shelf-mini-btn" data-act="reveal" data-idx="${idx}">${escapeHtml(t.shelfReveal)}</button>
             <button class="shelf-mini-btn" data-act="copy" data-idx="${idx}">${escapeHtml(t.shelfCopy)}</button>
+            <button class="shelf-mini-btn" data-act="qr" data-idx="${idx}" title="QR Share">QR</button>
             <button class="shelf-mini-btn danger" data-act="remove" data-idx="${idx}">✕</button>
           </div>
         </div>
@@ -1811,11 +2342,15 @@ export class IslandContentRenderer {
         if (act === "open") await appBridge.openShelfFile(item.path);
         else if (act === "reveal") await appBridge.revealShelfFile(item.path);
         else if (act === "copy") {
-          try {
-            await navigator.clipboard.writeText(item.path);
+          const ok = await copyToClipboard(item.path);
+          if (ok) {
+            soundEngine.playCuteChirp("click");
             btn.textContent = t.shelfCopied;
             setTimeout(() => { btn.textContent = t.shelfCopy; }, 1200);
-          } catch {}
+          }
+        } else if (act === "qr") {
+          const fileSize = item.size ?? 1024;
+          showQrShareModal(item.name, QrGenerator.fileShareString(item.name, fileSize, item.path), `${(fileSize / 1024).toFixed(1)} KB • Telefona ötür`);
         } else if (act === "remove") {
           this.shelfFiles.splice(idx, 1);
           this.saveShelfFiles();
@@ -1850,6 +2385,7 @@ export class IslandContentRenderer {
           <div class="shelf-item-actions">
             <button class="shelf-mini-btn primary" data-clip-act="copy" data-clip-id="${c.id}">${escapeHtml(i18n.t().scratchpad.copy)}</button>
             <button class="shelf-mini-btn ${c.pinned ? "primary" : ""}" data-clip-act="pin" data-clip-id="${c.id}">${escapeHtml(h.clipboardPin)}</button>
+            <button class="shelf-mini-btn" data-clip-act="qr" data-clip-id="${c.id}" title="QR Share">QR</button>
             <button class="shelf-mini-btn danger" data-clip-act="del" data-clip-id="${c.id}">✕</button>
           </div>
         </div>
@@ -1864,15 +2400,18 @@ export class IslandContentRenderer {
         const act = btn.dataset.clipAct;
         const found = clipboardHistory.getAll().find((x) => x.id === id);
         if (act === "copy" && found) {
-          try {
-            await navigator.clipboard.writeText(found.text);
+          const ok = await copyToClipboard(found.text);
+          if (ok) {
             soundEngine.playCuteChirp("click");
             btn.textContent = h.shelfCopied;
             setTimeout(() => { btn.textContent = i18n.t().scratchpad.copy; }, 1100);
-          } catch {}
+          }
         } else if (act === "pin") {
           clipboardHistory.togglePin(id);
           this.renderClipboardList();
+        } else if (act === "qr" && found) {
+          const preview = found.text.length > 30 ? found.text.slice(0, 30) + "..." : found.text;
+          showQrShareModal(preview, found.text, i18n.t().petHub.qrScanHint);
         } else if (act === "del") {
           clipboardHistory.remove(id);
           this.renderClipboardList();
@@ -2054,15 +2593,18 @@ export class IslandContentRenderer {
   }
 
   private renderWeatherBadge(snap: WeatherSnapshot | null): void {
+    eventBus.emit("weather:updated", snap);
     if (!this.idleWeatherBadge) return;
     if (!snap) {
       this.idleWeatherBadge.style.display = "none";
+      eventBus.emit("island:idle-badges-changed", {});
       return;
     }
     const condMap = i18n.t().petHub.weatherConditions;
     this.idleWeatherBadge.textContent = `${snap.tempC}°C`;
     this.idleWeatherBadge.title = `${snap.city} | ${condMap[snap.condition] || snap.condition}`;
     this.idleWeatherBadge.style.display = "inline-flex";
+    eventBus.emit("island:idle-badges-changed", {});
   }
 
   private switchSubView(view: "hub" | "tools" | "settings"): void {
@@ -2208,8 +2750,22 @@ export class IslandContentRenderer {
     if (hubArtist) hubArtist.textContent = baseArtist;
 
     this.isMusicPlaying = !!media.is_playing;
+    this.hasActiveMediaSession = Boolean(media.has_session && (media.title || media.artist || media.is_playing));
     this.updatePlayPauseIcon(this.isMusicPlaying);
-    if (this.idleMusicWave) this.idleMusicWave.style.display = this.isMusicPlaying ? "flex" : "none";
+    if (this.idleMusicWave) {
+      this.idleMusicWave.style.display = this.isMusicPlaying ? "flex" : "none";
+      eventBus.emit("island:idle-badges-changed", {});
+    }
+
+    // Update live lyrics / status ticker
+    const lyricsEl = this.slotMusicExpanded.querySelector("#music-pro-lyrics-active");
+    if (lyricsEl) {
+      if (this.isMusicPlaying) {
+        lyricsEl.textContent = `${title} • ${baseArtist}`;
+      } else {
+        lyricsEl.textContent = `${tMusic.paused || "Pauza"}: ${title}`;
+      }
+    }
 
     if (this.currentSlotName === "music-expanded") {
       if (!media.has_session) {
@@ -2232,6 +2788,10 @@ export class IslandContentRenderer {
     return this.isMusicPlaying;
   }
 
+  public hasMusicSession(): boolean {
+    return this.isMusicPlaying || this.hasActiveMediaSession;
+  }
+
   public getPetAnchor(slotName: string): HTMLElement | null {
     switch (slotName) {
       case "collapsed": return this.slotCollapsed.querySelector(".slot-left-pet-anchor");
@@ -2243,6 +2803,8 @@ export class IslandContentRenderer {
       case "music": return this.slotMusic.querySelector(".slot-left-pet-anchor");
       case "volume": return this.slotVolume.querySelector(".slot-left-pet-anchor");
       case "hud": return this.slotHud.querySelector(".slot-left-pet-anchor");
+      case "privacy": return this.slotPrivacy.querySelector(".slot-left-pet-anchor");
+      case "translate": return this.slotTranslate.querySelector(".slot-left-pet-anchor");
       default: return null;
     }
   }
@@ -2262,6 +2824,10 @@ export class IslandContentRenderer {
       this.slotShelf,
       this.slotClipboard,
       this.slotMemo,
+      this.slotMixer,
+      this.slotPrivacy,
+      this.slotTranslate,
+      this.slotPin,
     ];
 
     let target: HTMLElement;
@@ -2281,6 +2847,7 @@ export class IslandContentRenderer {
         this.syncAmbientMixerUI();
         this.syncHubTimerUI();
         this.refreshDailyRecapUI();
+        this.renderShopAndQuests();
         this.onRequestResize?.(408, 472);
         break;
       case "timer":
@@ -2306,6 +2873,23 @@ export class IslandContentRenderer {
         target = this.slotMemo;
         this.initMemoView();
         setTimeout(() => this.memoTextarea?.focus(), 120);
+        break;
+      case "mixer":
+        target = this.slotMixer;
+        {
+          const listEl = this.slotMixer.querySelector("#mixer-sessions-list") as HTMLElement;
+          if (listEl) this.renderAppMixer(listEl, true);
+        }
+        break;
+      case "privacy":
+        target = this.slotPrivacy;
+        this.renderPrivacyBanner(this.lastPrivacyState);
+        break;
+      case "translate":
+        target = this.slotTranslate;
+        break;
+      case "pin":
+        target = this.slotPin;
         break;
       default: target = this.slotIdle;
     }
@@ -2378,17 +2962,36 @@ export class IslandContentRenderer {
     this.clockInterval = window.setInterval(update, 10000);
   }
 
+  private currentBeatLevel: number = 0;
+
   private startWaveformAnimation(): void {
     const bars = Array.from(this.slotMusic.querySelectorAll<HTMLElement>(".wave-bar"));
     const idleBars = Array.from(this.slotIdle.querySelectorAll<HTMLElement>(".wave-bar"));
+    const spectrumBars = Array.from(this.slotMusicExpanded.querySelectorAll<HTMLElement>(".spectrum-bar"));
+    bars.forEach((b) => { b.style.height = "14px"; b.style.transformOrigin = "center center"; });
+    idleBars.forEach((b) => { b.style.height = "12px"; b.style.transformOrigin = "center center"; });
+    spectrumBars.forEach((b) => { b.style.height = "22px"; b.style.transformOrigin = "bottom center"; });
+
     const tick = (t: number) => {
       if (this.isMusicPlaying) {
+        const beatBoost = 0.45 + this.currentBeatLevel * 0.95;
         bars.forEach((bar, i) => {
-          bar.style.height = `${4 + Math.round((Math.sin(t * 0.008 + i * 0.85) * 0.5 + 0.5) * 10)}px`;
+          const osc = Math.sin(t * 0.008 + i * 0.85) * 0.5 + 0.5;
+          const sy = Math.min(1.15, Math.max(0.22, (0.28 + osc * 0.72) * beatBoost));
+          bar.style.transform = `scaleY(${sy.toFixed(2)})`;
         });
         idleBars.forEach((bar, i) => {
-          bar.style.height = `${4 + Math.round((Math.sin(t * 0.009 + i * 1.1) * 0.5 + 0.5) * 8)}px`;
+          const osc = Math.sin(t * 0.009 + i * 1.1) * 0.5 + 0.5;
+          const sy = Math.min(1.15, Math.max(0.25, (0.3 + osc * 0.7) * beatBoost));
+          bar.style.transform = `scaleY(${sy.toFixed(2)})`;
         });
+        if (this.currentSlotName === "music-expanded") {
+          spectrumBars.forEach((bar, i) => {
+            const osc = Math.sin(t * 0.01 + i * 0.75) * 0.5 + 0.5;
+            const sy = Math.min(1.15, Math.max(0.18, (0.2 + osc * 0.8) * beatBoost));
+            bar.style.transform = `scaleY(${sy.toFixed(2)})`;
+          });
+        }
       }
       this.waveformAnimId = requestAnimationFrame(tick);
     };
@@ -2413,6 +3016,9 @@ export class IslandContentRenderer {
     const poll = async () => {
       try {
         const st = await appBridge.getPowerStatus();
+        if (st) {
+          eventBus.emit("power:state-changed", st);
+        }
         if (st && this.idlePowerBadge) {
           if (st.is_battery && st.battery_percent <= 30) {
             this.idlePowerBadge.textContent = `${st.battery_percent}%`;
@@ -2420,11 +3026,12 @@ export class IslandContentRenderer {
           } else {
             this.idlePowerBadge.style.display = "none";
           }
+          eventBus.emit("island:idle-badges-changed", {});
         }
       } catch {}
     };
     poll();
-    this.batteryTimer = window.setInterval(poll, 60000);
+    this.batteryTimer = window.setInterval(poll, 25000);
   }
 
   private checkUpdatesSilently(): void {
@@ -2493,6 +3100,13 @@ export class IslandContentRenderer {
       { id: "coffee_cup", name: t.settings.wardrobeItems.coffee_cup, reqLevel: 2 },
       { id: "winter_hat", name: t.settings.wardrobeItems.winter_hat, reqLevel: 3 },
       { id: "headphones", name: t.settings.wardrobeItems.headphones, reqLevel: 4 },
+      { id: "detective_hat", name: t.settings.wardrobeItems.detective_hat, reqLevel: 5 },
+      { id: "wizard_hat", name: t.settings.wardrobeItems.wizard_hat, reqLevel: 6 },
+      { id: "golden_crown", name: t.settings.wardrobeItems.golden_crown, reqLevel: 7 },
+      { id: "sunglasses", name: t.settings.wardrobeItems.sunglasses, reqLevel: 8 },
+      { id: "popcorn", name: t.petHub.shopPopcorn, reqLevel: 99 },
+      { id: "party_hat", name: t.petHub.shopPartyHat, reqLevel: 99 },
+      { id: "brush", name: t.petHub.shopBrush, reqLevel: 99 },
     ];
 
     gridEl.innerHTML = accessories
@@ -2503,7 +3117,9 @@ export class IslandContentRenderer {
           ? t.settings.wardrobeStatus.equipped
           : isUnlocked
             ? t.settings.wardrobeStatus.equip
-            : t.settings.wardrobeStatus.unlocksAt.replace("{lvl}", String(acc.reqLevel)).replace("{level}", String(acc.reqLevel));
+            : acc.reqLevel === 99
+              ? t.petHub.coinShopUnlock
+              : t.settings.wardrobeStatus.unlocksAt.replace("{lvl}", String(acc.reqLevel)).replace("{level}", String(acc.reqLevel));
         return `
           <div class="wardrobe-item-card ${isEquipped ? "equipped" : ""} ${!isUnlocked ? "locked" : ""}" data-acc-id="${acc.id}">
             <div class="wardrobe-item-name">${escapeHtml(acc.name)}</div>
@@ -2555,6 +3171,10 @@ export class IslandContentRenderer {
     setText("#btn-water-drink", h.waterDrink);
     this.updateChaseButtonLabel();
     setText("#btn-pet-star", h.dropStar);
+    setText("#btn-pet-ball", h.throwBall);
+    setText("#btn-pet-snack", h.tossSnack);
+    setText("#btn-pet-plane", h.paperPlane);
+    setText("#btn-pet-perch", h.perchWindow);
     setText("#btn-pet-dance", h.dance);
     setText("#btn-pet-sleep", h.sleep);
     setText("#btn-pet-free", h.desktopMode);
@@ -2582,6 +3202,12 @@ export class IslandContentRenderer {
     setText("#lbl-reminders-title", h.remindersTitle);
     setPh("#reminder-input", h.reminderPlaceholder);
     setText("#btn-reminder-add", h.reminderAdd);
+    setText("#btn-tools-shelf", h.fileShelf);
+    setText("#btn-tools-clipboard", h.clipboardTitle);
+    setText("#btn-tools-mixer", h.toolsMixerBtn);
+    setText("#btn-tools-translate", h.toolsTranslateBtn);
+    setText("#btn-tools-snippet", h.toolsSnippetBtn);
+    setText("#btn-tools-recap", h.dailyRecapBtn);
     setText("#btn-tools-tip", h.dailyTip);
 
     // Drawers & Memo
@@ -2598,10 +3224,49 @@ export class IslandContentRenderer {
     setPh("#memo-textarea", t.scratchpad.placeholder);
     this.updateMemoCharCount();
 
+    // New Slots & Music Pro Controls
+    setText("#lbl-shop-quests-title", h.shopQuestsTitle);
+    setText("#btn-volume-open-mixer", h.mixerBtnShort);
+    const mixerToggleBtn = this.slotMusicExpanded.querySelector("#btn-music-mixer-toggle") as HTMLElement | null;
+    if (mixerToggleBtn) mixerToggleBtn.title = h.mixerTitle;
+    const lyricsEl = this.slotMusicExpanded.querySelector("#music-pro-lyrics-active");
+    if (lyricsEl && (!this.isMusicPlaying || lyricsEl.textContent?.includes("..."))) {
+      lyricsEl.textContent = h.musicLyricsFlow;
+    }
+    setText("#lbl-mixer-title", h.mixerTitle);
+    setText("#btn-mixer-refresh", h.mixerRefresh);
+    setText("#mixer-empty-state", h.mixerEmpty);
+    setText("#lbl-translate-title", h.translateTitle);
+    setText("#btn-translate-copy", h.translateCopy);
+    if (!this.lastTranslatedOutput) {
+      setText("#translate-source-box", h.translateSourcePlaceholder);
+      setText("#translate-result-box", h.translateResultPlaceholder);
+    }
+    setText("#lbl-pin-title", h.pinTitle);
+    setText("#btn-pin-retake", h.pinRetake);
+    setText("#pin-empty-hint", h.pinEmptyHint);
+    ["#btn-mixer-close", "#btn-privacy-close", "#btn-translate-close", "#btn-pin-close"].forEach((sel) => {
+      const btn = this.container.querySelector(sel) as HTMLElement | null;
+      if (btn) btn.title = h.closeBtnTitle;
+    });
+    const langDrop = this.slotTranslate.querySelector("#translate-target-lang") as HTMLSelectElement | null;
+    if (langDrop) {
+      this.currentTranslateTarget = lang;
+      langDrop.value = lang;
+    }
+
     // Settings Tab
     setText("#lbl-pet-name", h.petNameLabel);
     setText("#btn-pet-name-save", h.petNameSave);
     setText("#lbl-skins-title", h.skinsTitle);
+    setText("#btn-custom-skin-upload", h.customSkinBtn);
+    setText("#btn-custom-skin-clear", h.customSkinClear);
+    setText("#lbl-setting-buddy", h.miniBuddyTitle);
+    setText("#opt-buddy-none", h.buddyNone);
+    setText("#opt-buddy-fish", h.buddyFish);
+    setText("#opt-buddy-cat", h.buddyCat);
+    setText("#opt-buddy-star", h.buddyStar);
+    setText("#lbl-setting-edgeglow", h.edgeGlowToggle);
     setText("#lbl-setting-weather", h.weatherToggle);
     setText("#btn-weather-save", h.weatherSave);
     setPh("#setting-weather-city", h.weatherCityPlaceholder);
@@ -2625,9 +3290,270 @@ export class IslandContentRenderer {
 
     this.updateLevelBadge();
     this.renderWardrobe();
+    this.renderShopAndQuests();
+    this.renderPrivacyBanner(this.lastPrivacyState);
     this.renderShelfList();
     this.renderClipboardList();
     this.renderWeatherBadge(weatherService.getCached());
+  }
+
+  // ==========================================
+  // Privacy Guard, App Mixer, Translate, Pin, Coin Shop
+  // ==========================================
+
+  private handlePrivacyUpdate(priv: { mic_active: boolean; cam_active: boolean; mic_apps: string[]; cam_apps: string[]; mic_muted: boolean }): void {
+    const prevMic = this.lastPrivacyState.mic_active;
+    const prevCam = this.lastPrivacyState.cam_active;
+    this.lastPrivacyState = priv;
+    eventBus.emit("privacy:state-changed", priv);
+
+    const anyActive = priv.mic_active || priv.cam_active;
+    if (this.idlePrivacyDots) {
+      this.idlePrivacyDots.style.display = anyActive ? "inline-flex" : "none";
+    }
+    if (this.privMicDot) {
+      this.privMicDot.style.display = priv.mic_active ? "inline-block" : "none";
+      this.privMicDot.classList.toggle("muted", priv.mic_muted);
+    }
+    if (this.privCamDot) {
+      this.privCamDot.style.display = priv.cam_active ? "inline-block" : "none";
+    }
+    eventBus.emit("island:idle-badges-changed", {});
+
+    if (this.currentSlotName === "privacy") {
+      this.renderPrivacyBanner(priv);
+    }
+
+    // Auto-brief when mic or cam turns ON for the first time
+    if ((!prevMic && priv.mic_active) || (!prevCam && priv.cam_active)) {
+      if (!moodManager.isQuietMode()) {
+        this.renderPrivacyBanner(priv);
+        activityManager.push({
+          id: "privacy_guard_banner",
+          type: "status_hud",
+          islandState: "privacy",
+          petState: "alert",
+          autoDismissMs: 4200,
+        });
+      }
+    }
+  }
+
+  private renderPrivacyBanner(priv: { mic_active: boolean; cam_active: boolean; mic_apps: string[]; cam_apps: string[]; mic_muted: boolean }): void {
+    const h = i18n.t().petHub;
+    const badge = this.slotPrivacy.querySelector("#privacy-banner-badge");
+    const appsEl = this.slotPrivacy.querySelector("#privacy-banner-apps");
+    const muteBtn = this.slotPrivacy.querySelector("#btn-privacy-mic-mute") as HTMLButtonElement | null;
+    const allApps = Array.from(new Set([...(priv.cam_apps || []), ...(priv.mic_apps || [])]));
+
+    if (badge) {
+      if (priv.cam_active && priv.mic_active) badge.textContent = h.privacyCamMic;
+      else if (priv.cam_active) badge.textContent = h.privacyCamActive;
+      else if (priv.mic_active) badge.textContent = h.privacyMicActive;
+      else badge.textContent = h.privacyGuardTitle;
+    }
+    if (appsEl) {
+      appsEl.textContent = allApps.length > 0 ? allApps.join(", ") : h.privacyNoneActive;
+    }
+    if (muteBtn) {
+      muteBtn.textContent = priv.mic_muted ? h.privacyUnmuteMic : h.privacyMuteMic;
+      muteBtn.classList.toggle("danger", priv.mic_muted);
+    }
+  }
+
+  private async renderAppMixer(targetEl: HTMLElement, isStandaloneSlot: boolean = false): Promise<void> {
+    const h = i18n.t().petHub;
+    const sessions = await appBridge.getAudioSessions();
+    if (isStandaloneSlot) {
+      const emptyEl = this.slotMixer.querySelector("#mixer-empty-state") as HTMLElement;
+      if (emptyEl) {
+        emptyEl.textContent = h.mixerEmpty;
+        emptyEl.style.display = sessions.length === 0 ? "block" : "none";
+      }
+    }
+    if (sessions.length === 0) {
+      targetEl.innerHTML = isStandaloneSlot
+        ? ""
+        : `<div class="shelf-empty-state" style="padding:6px 0;">${escapeHtml(h.mixerNoSession)}</div>`;
+      return;
+    }
+
+    targetEl.innerHTML = sessions
+      .map(
+        (s) => `
+      <div class="mixer-row" data-pid="${s.pid}">
+        <span class="mixer-app-name" title="${escapeHtml(s.app_name)}">${escapeHtml(s.display_name)}</span>
+        <input type="range" class="mixer-slider" min="0" max="100" value="${s.percent}" data-pid="${s.pid}" />
+        <span class="mixer-pct">${s.muted ? escapeHtml(h.mixerMutedTag) : `${s.percent}%`}</span>
+        <button class="shelf-mini-btn ${s.muted ? "danger" : ""}" data-mix-mute="${s.pid}" data-cur-muted="${s.muted ? "1" : "0"}">
+          ${s.muted ? escapeHtml(h.mixerUnmute) : escapeHtml(h.mixerMute)}
+        </button>
+      </div>
+    `
+      )
+      .join("");
+
+    targetEl.querySelectorAll<HTMLInputElement>(".mixer-slider").forEach((slider) => {
+      slider.addEventListener("input", async (e) => {
+        e.stopPropagation();
+        const pid = Number(slider.dataset.pid || 0);
+        const pct = Number(slider.value);
+        const row = slider.closest(".mixer-row");
+        const pctLabel = row?.querySelector(".mixer-pct");
+        if (pctLabel) pctLabel.textContent = `${pct}%`;
+        await appBridge.setAppVolume(pid, pct, false);
+      });
+    });
+
+    targetEl.querySelectorAll<HTMLButtonElement>("[data-mix-mute]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const pid = Number(btn.dataset.mixMute || 0);
+        const curMuted = btn.dataset.curMuted === "1";
+        const row = btn.closest(".mixer-row");
+        const slider = row?.querySelector(".mixer-slider") as HTMLInputElement | null;
+        const pct = Number(slider?.value || 50);
+        await appBridge.setAppVolume(pid, pct, !curMuted);
+        await this.renderAppMixer(targetEl, isStandaloneSlot);
+      });
+    });
+  }
+
+  public async triggerTranslateSelection(): Promise<void> {
+    const h = i18n.t().petHub;
+    let selected = await appBridge.captureSelectedText();
+    if (!selected) {
+      selected = await appBridge.readClipboardText();
+    }
+    const srcEl = this.slotTranslate.querySelector("#translate-source-box");
+    const resEl = this.slotTranslate.querySelector("#translate-result-box");
+    if (!selected) {
+      if (srcEl) srcEl.textContent = h.translateNoneSelected;
+      if (resEl) resEl.textContent = h.translateNoneHint;
+      eventBus.emit("island:request-state", "translate");
+      return;
+    }
+
+    if (srcEl) srcEl.textContent = selected.slice(0, 220);
+    if (resEl) resEl.textContent = h.translateLoading;
+    eventBus.emit("island:request-state", "translate");
+
+    const result = await translateText(selected, this.currentTranslateTarget);
+    this.lastTranslatedOutput = result.translatedText;
+    if (resEl) resEl.textContent = result.translatedText || h.translateNoResult;
+    soundEngine.playCuteChirp("happy");
+    xpManager.addXP(2, h.translateXpReason);
+  }
+
+  public async triggerPinSnippet(): Promise<void> {
+    const h = i18n.t().petHub;
+    const imgData = await appBridge.captureScreenSnippet(340, 175);
+    const imgEl = this.slotPin.querySelector("#pin-snippet-img") as HTMLImageElement | null;
+    const hintEl = this.slotPin.querySelector("#pin-empty-hint") as HTMLElement | null;
+    if (imgData && imgEl) {
+      imgEl.src = imgData;
+      imgEl.style.display = "block";
+      if (hintEl) hintEl.style.display = "none";
+      soundEngine.playCuteChirp("click");
+      eventBus.emit("island:request-state", "pin");
+    } else if (hintEl) {
+      hintEl.textContent = h.pinError;
+      eventBus.emit("island:request-state", "pin");
+    }
+  }
+
+  private renderShopAndQuests(): void {
+    const h = i18n.t().petHub;
+    const stats = xpManager.getStats();
+    const coinsBadge = this.slotExpanded.querySelector("#settings-coins-badge");
+    if (coinsBadge) coinsBadge.textContent = `${stats.coins} ${h.coinsSuffix}`;
+
+    const questsEl = this.slotExpanded.querySelector("#daily-quests-list");
+    if (questsEl) {
+      const questNames: Record<string, string> = {
+        typing: h.questTyping,
+        focus: h.questFocus,
+        play: h.questPlay,
+      };
+      questsEl.innerHTML = (stats.dailyQuests || [])
+        .map(
+          (q) => `
+        <div class="quest-row ${q.completed ? "done" : ""}">
+          <span class="quest-title">${escapeHtml(questNames[q.titleKey] || q.titleKey)}</span>
+          <span class="quest-prog">${q.progress}/${q.target}</span>
+          <span class="quest-reward">+${q.rewardCoins}C</span>
+        </div>
+      `
+        )
+        .join("");
+    }
+
+    const shopGrid = this.slotExpanded.querySelector("#xp-shop-grid");
+    if (shopGrid) {
+      const shopNameMap: Record<string, string> = {
+        popcorn: h.shopPopcorn,
+        party_hat: h.shopPartyHat,
+        brush: h.shopBrush,
+        toy_golden_ball: h.shopGoldBall,
+        theme_neon_gold: h.shopThemeGold,
+        theme_cyber_cyan: h.shopThemeCyber,
+      };
+      shopGrid.innerHTML = SHOP_CATALOG.map((item) => {
+        const owned = xpManager.isShopItemUnlocked(item.id);
+        const active =
+          (item.kind === "accessory" && stats.equippedAccessory === item.id) ||
+          (item.kind === "theme" && stats.activeTheme === item.id);
+        const label = active ? h.shopActive : owned ? h.shopUse : `${item.cost} ${h.coinsSuffix}`;
+        const displayName = shopNameMap[item.id] || item.name;
+        return `
+          <div class="wardrobe-item-card ${active ? "equipped" : ""} ${!owned && stats.coins < item.cost ? "locked" : ""}" data-shop-id="${item.id}">
+            <div class="wardrobe-item-name">${escapeHtml(displayName)}</div>
+            <div class="wardrobe-item-status">${escapeHtml(label)}</div>
+          </div>
+        `;
+      }).join("");
+
+      shopGrid.querySelectorAll<HTMLElement>("[data-shop-id]").forEach((el) => {
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const id = el.dataset.shopId || "";
+          const catalogItem = SHOP_CATALOG.find((x) => x.id === id);
+          if (!catalogItem) return;
+
+          if (!xpManager.isShopItemUnlocked(id)) {
+            const res = xpManager.buyShopItem(id);
+            if (!res.ok) {
+              soundEngine.playCuteChirp("click");
+              return;
+            }
+            soundEngine.playCuteChirp("level-up");
+          }
+
+          if (catalogItem.kind === "accessory") {
+            xpManager.equipAccessory(id);
+          } else if (catalogItem.kind === "theme") {
+            const cur = xpManager.getStats().activeTheme;
+            xpManager.setTheme(cur === id ? "default" : id);
+          } else if (catalogItem.kind === "toy") {
+            this.onRequestCollapse?.();
+            eventBus.emit("pet:throw-ball", {});
+          }
+          this.renderShopAndQuests();
+          this.renderWardrobe();
+          this.applyIslandTheme();
+        });
+      });
+    }
+  }
+
+  private applyIslandTheme(): void {
+    const theme = xpManager.getStats().activeTheme || "default";
+    document.body.classList.remove("theme-neon-gold", "theme-cyber-cyan");
+    if (theme === "theme_neon_gold") {
+      document.body.classList.add("theme-neon-gold");
+    } else if (theme === "theme_cyber_cyan") {
+      document.body.classList.add("theme-cyber-cyan");
+    }
   }
 
   public dispose(): void {

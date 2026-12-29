@@ -10,6 +10,21 @@ export type PetAccessory =
   | "glasses"
   | "winter_hat"
   | "coffee_cup"
+  | "detective_hat"
+  | "wizard_hat"
+  | "golden_crown"
+  | "sunglasses"
+  | "popcorn"
+  | "party_hat"
+  | "brush"
+  | "umbrella"
+  | "scarf"
+  | "nightcap"
+  | "shhh"
+  | "battery_low"
+  | "study_buddy"
+  | "laptop_windows"
+  | "laptop_macos"
   | "sleep-z"
   | "think-dots"
   | "question"
@@ -69,6 +84,7 @@ export interface PetPose {
 
   // Accessories
   accessory: PetAccessory;
+  typingLaptop?: "windows" | "macos" | null;
 }
 
 export interface PetState {
@@ -86,4 +102,5 @@ export interface StateContext {
   dragVelocityX: number;
   dragVelocityY: number;
   impactVelocity: number;
+  audioBeatLevel?: number;
 }

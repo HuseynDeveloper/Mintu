@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to attach binaries to (e.g. v0.2.4)"
+        description: "Release tag to attach binaries to (e.g. v0.2.5)"
         required: false
-        default: "v0.2.4"
+        default: "v0.2.5"
 
 permissions:
   contents: write

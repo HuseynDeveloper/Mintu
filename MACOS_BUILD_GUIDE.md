@@ -1,8 +1,8 @@
-# Mintu v0.2.4 macOS Quraşdırma və Yığım Bələdçisi (Build Guide)
+# Mintu v0.2.5 macOS Quraşdırma və Yığım Bələdçisi (Build Guide)
 
-Bu layihə Mintu Dynamic Island desktop pet və məhsuldarlıq köməkçisinin macOS (Apple Silicon M1/M2/M3/M4 və Intel x86_64) üçün uyğunlaşdırılmış v0.2.4 versiyasıdır.
+Bu layihə Mintu Dynamic Island desktop pet və məhsuldarlıq köməkçisinin macOS (Apple Silicon M1/M2/M3/M4 və Intel x86_64) üçün yenilənmiş **v0.2.5** versiyasıdır.
 
-Mintu v0.2.4 tamamilə süni intellektdən azad (Zero AI), ultra-yüngül (<30 MB) və 100% məxfi desktop yoldaşıdır.
+Mintu v0.2.5 tamamilə süni intellektdən azad (Zero AI), ultra-yüngül (`<30 MB`) və 100% məxfi desktop yoldaşıdır.
 
 ---
 
@@ -78,13 +78,15 @@ npm run tauri build
 ```
 
 Hazır yığılmış quraşdırıcılar burada yaranacaq:
-- **DMG Quraşdırıcısı**: `src-tauri/target/release/bundle/dmg/`
-- **Tətbiq Paketi**: `src-tauri/target/release/bundle/macos/Mintu.app`
+1. DMG Quraşdırıcısı: `src-tauri/target/release/bundle/dmg/`
+2. Tətbiq Paketi: `src-tauri/target/release/bundle/macos/Mintu.app`
 
 ---
 
-## 5. Mintu v0.2.4 Əsas İmkanları
+## 5. Mintu v0.2.5 Əsas İmkanları
 
-1. **Canlı Desktop Pet**: Real cazibə qüvvəsi, tullanma və atılma fizikası ilə masaüstündə sərbəst hərəkət edir. Musiqi oxunarkən fasiləsiz rəqs edir.
-2. **3-Tablı Pet Hub**: Qayğı (yemək, çay, sığal), Alətlər (Pomodoro, Quick Note, Clipboard History, Canlı HUD) və Tənzimləmələr (6 dəri, ləqəb, dil seçimi).
-3. **Məxfilik və Yüksək Performans**: Sıfır telemetriya, sub-1% CPU istifadəsi və tam yerli yaddaş.
+1. Canlı Desktop Pet və Pəncərə Üstü Hərəkət: Real cazibə qüvvəsi, tullanma, Top At / Yemək At fizika oyuncaqları və açılışda sürətli `liquid` Dynamic Island animasiyası.
+2. Kontekst və Klaviatura Reaksiyası: İstifadəçi yazarkən OS-a uyğun noutbukda yazır; Coin Mağazası, Gündəlik Tapşırıqlar, Ekran Sancağı, Anında Tərcümə və 10 dilli interfeys (`az`, `en`, `tr`, `ru`, `hi`, `zh`, `es`, `de`, `ja`, `vi`) daxildir.
+3. 3-Tablı Pet Hub: Qayğı (yemək, çay, sığal), Alətlər (Pomodoro, Quick Note, Clipboard History, Rəng Seçici, Tərcümə) və Tənzimləmələr (6 dəri, ləqəb, Wi-Fi pill parametri, 10 dil).
+4. Musiqi Posterinə Uyğun Hissəciklər: Albom üzlüyünün rənglərini analiz edən və ətrafda yumşaq parıltı effekti yayan vizual sistem.
+5. Məxfilik və Yüksək Performans: Sıfır telemetriya, sub-1% CPU istifadəsi və tam yerli yaddaş.

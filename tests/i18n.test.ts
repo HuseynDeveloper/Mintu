@@ -22,7 +22,7 @@ if (typeof globalThis.localStorage === "undefined") {
 }
 
 test("i18n: All supported languages have complete dictionary keys", () => {
-  const langs = ["az", "en", "tr", "ru"] as const;
+  const langs = ["az", "en", "tr", "ru", "hi", "zh", "es", "de", "ja", "vi"] as const;
   for (const l of langs) {
     const dict = translations[l];
     assert.ok(dict, `Language dictionary ${l} exists`);
@@ -37,10 +37,17 @@ test("i18n: All supported languages have complete dictionary keys", () => {
     assert.ok(dict.settings.appLanguage, `settings.appLanguage in ${l}`);
     assert.ok(dict.actions.newChat, `actions.newChat in ${l}`);
     assert.ok(dict.scratchpad.title, `scratchpad.title in ${l}`);
+    assert.ok(dict.petHub.shopQuestsTitle, `petHub.shopQuestsTitle in ${l}`);
+    assert.ok(dict.petHub.mixerTitle, `petHub.mixerTitle in ${l}`);
+    assert.ok(dict.petHub.translateTitle, `petHub.translateTitle in ${l}`);
+    assert.ok(dict.petHub.pinTitle, `petHub.pinTitle in ${l}`);
+    assert.ok(dict.petHub.privacyGuardTitle, `petHub.privacyGuardTitle in ${l}`);
+    assert.ok(dict.petHub.throwBall, `petHub.throwBall in ${l}`);
+    assert.ok(dict.petHub.tossSnack, `petHub.tossSnack in ${l}`);
   }
 });
 
-test("i18n: Manager switches language and persists to localStorage", () => {
+test("i18n: Manager switches language across all 10 locales and persists to localStorage", () => {
   const manager = new I18nManager();
   manager.setLang("tr");
   assert.equal(manager.getLang(), "tr");
@@ -49,6 +56,30 @@ test("i18n: Manager switches language and persists to localStorage", () => {
   manager.setLang("ru");
   assert.equal(manager.getLang(), "ru");
   assert.equal(manager.t().settings.title, "Настройки");
+
+  manager.setLang("hi");
+  assert.equal(manager.getLang(), "hi");
+  assert.equal(manager.t().settings.title, "सेटिंग्स");
+
+  manager.setLang("zh");
+  assert.equal(manager.getLang(), "zh");
+  assert.equal(manager.t().settings.title, "设置");
+
+  manager.setLang("es");
+  assert.equal(manager.getLang(), "es");
+  assert.equal(manager.t().settings.title, "Ajustes");
+
+  manager.setLang("de");
+  assert.equal(manager.getLang(), "de");
+  assert.equal(manager.t().settings.title, "Einstellungen");
+
+  manager.setLang("ja");
+  assert.equal(manager.getLang(), "ja");
+  assert.equal(manager.t().settings.title, "設定");
+
+  manager.setLang("vi");
+  assert.equal(manager.getLang(), "vi");
+  assert.equal(manager.t().settings.title, "Cài đặt");
 
   manager.setLang("en");
   assert.equal(manager.getLang(), "en");

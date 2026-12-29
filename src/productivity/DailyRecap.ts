@@ -97,7 +97,7 @@ export class DailyRecapManager {
       `* Mesajlar ve analiz sorgulari: ${s.messagesSent}`,
       `* Emal olunan fayllar (NotchDrop): ${s.filesProcessed}`,
       `* Qazanilan XP: +${s.xpEarned} XP (Seviyye: Lvl ${petLevel})`,
-      `* Masadustu komekcisi: Mintu v0.2.3.1`,
+      `* Masadustu komekcisi: Mintu v0.2.6`,
       "",
       `Layihe haqqinda: https://github.com/HuseynDeveloper/Mintu`,
     ].join("\n");

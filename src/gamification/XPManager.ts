@@ -5,17 +5,47 @@
  */
 
 import { eventBus } from "../core/EventBus.ts";
+import { i18n } from "../core/i18n.ts";
+
+export interface DailyQuestProgress {
+  id: string;
+  titleKey: string;
+  target: number;
+  progress: number;
+  rewardCoins: number;
+  completed: boolean;
+}
+
+export interface ShopItem {
+  id: string;
+  kind: "accessory" | "theme" | "toy";
+  name: string;
+  cost: number;
+}
 
 export interface PetStats {
   totalXP: number;
   level: number;
+  coins: number;
   pomodorosCompleted: number;
   focusMinutes: number;
   streakDays: number;
   lastActiveDate: string; // YYYY-MM-DD
   unlockedAccessories: string[];
   equippedAccessory: string;
+  unlockedShopItems: string[];
+  activeTheme: string;
+  dailyQuests: DailyQuestProgress[];
 }
+
+export const SHOP_CATALOG: ShopItem[] = [
+  { id: "popcorn", kind: "accessory", name: "Popkorn", cost: 25 },
+  { id: "party_hat", kind: "accessory", name: "Şənlik Papağı", cost: 35 },
+  { id: "brush", kind: "accessory", name: "Rəssam Fırçası", cost: 30 },
+  { id: "toy_golden_ball", kind: "toy", name: "Qızıl Top", cost: 40 },
+  { id: "theme_neon_gold", kind: "theme", name: "Qızılı Ada Çərçivəsi", cost: 55 },
+  { id: "theme_cyber_cyan", kind: "theme", name: "Kiber Mavi Tema", cost: 55 },
+];
 
 export interface LevelProgress {
   level: number;
@@ -34,22 +64,46 @@ export class XPManager {
     this.initListeners();
   }
 
+  private createDefaultQuests(): DailyQuestProgress[] {
+    return [
+      { id: "quest_typing", titleKey: "typing", target: 50, progress: 0, rewardCoins: 20, completed: false },
+      { id: "quest_focus", titleKey: "focus", target: 1, progress: 0, rewardCoins: 35, completed: false },
+      { id: "quest_play", titleKey: "play", target: 2, progress: 0, rewardCoins: 25, completed: false },
+    ];
+  }
+
   private loadStats(): PetStats {
     try {
       const raw = localStorage.getItem("mintu_pet_stats");
       if (raw) {
         const parsed = JSON.parse(raw);
+        const lvl = parsed.level || this.calcLevel(parsed.totalXP || 0);
+        const unlocked: string[] = Array.isArray(parsed.unlockedAccessories)
+          ? [...parsed.unlockedAccessories]
+          : ["none", "glasses"];
+        if (lvl >= 2 && !unlocked.includes("coffee_cup")) unlocked.push("coffee_cup");
+        if (lvl >= 3 && !unlocked.includes("winter_hat")) unlocked.push("winter_hat");
+        if (lvl >= 4 && !unlocked.includes("headphones")) unlocked.push("headphones");
+        if (lvl >= 5 && !unlocked.includes("detective_hat")) unlocked.push("detective_hat");
+        if (lvl >= 6 && !unlocked.includes("wizard_hat")) unlocked.push("wizard_hat");
+        if (lvl >= 7 && !unlocked.includes("golden_crown")) unlocked.push("golden_crown");
+        if (lvl >= 8 && !unlocked.includes("sunglasses")) unlocked.push("sunglasses");
+
         return {
           totalXP: parsed.totalXP || 0,
-          level: parsed.level || this.calcLevel(parsed.totalXP || 0),
+          level: lvl,
+          coins: typeof parsed.coins === "number" ? parsed.coins : 30,
           pomodorosCompleted: parsed.pomodorosCompleted || 0,
           focusMinutes: parsed.focusMinutes || 0,
           streakDays: parsed.streakDays || 1,
           lastActiveDate: parsed.lastActiveDate || this.getTodayDateString(),
-          unlockedAccessories: Array.isArray(parsed.unlockedAccessories)
-            ? parsed.unlockedAccessories
-            : ["none", "glasses"],
+          unlockedAccessories: unlocked,
           equippedAccessory: parsed.equippedAccessory || "none",
+          unlockedShopItems: Array.isArray(parsed.unlockedShopItems) ? parsed.unlockedShopItems : [],
+          activeTheme: parsed.activeTheme || "default",
+          dailyQuests: Array.isArray(parsed.dailyQuests) && parsed.dailyQuests.length === 3
+            ? parsed.dailyQuests
+            : this.createDefaultQuests(),
         };
       }
     } catch {}
@@ -57,12 +111,16 @@ export class XPManager {
     return {
       totalXP: 0,
       level: 1,
+      coins: 30,
       pomodorosCompleted: 0,
       focusMinutes: 0,
       streakDays: 1,
       lastActiveDate: this.getTodayDateString(),
       unlockedAccessories: ["none", "glasses"],
       equippedAccessory: "none",
+      unlockedShopItems: [],
+      activeTheme: "default",
+      dailyQuests: this.createDefaultQuests(),
     };
   }
 
@@ -94,6 +152,7 @@ export class XPManager {
       this.addXP(10, "Daily active check-in");
     }
 
+    this.stats.dailyQuests = this.createDefaultQuests();
     this.stats.lastActiveDate = today;
     this.saveStats();
   }
@@ -136,6 +195,7 @@ export class XPManager {
 
     const prevLevel = this.stats.level;
     this.stats.totalXP += amount;
+    this.stats.coins += Math.max(1, Math.round(amount / 2));
     const newLevel = this.calcLevel(this.stats.totalXP);
     this.stats.level = newLevel;
 
@@ -151,6 +211,18 @@ export class XPManager {
     if (newLevel >= 4 && !this.stats.unlockedAccessories.includes("headphones")) {
       this.stats.unlockedAccessories.push("headphones");
     }
+    if (newLevel >= 5 && !this.stats.unlockedAccessories.includes("detective_hat")) {
+      this.stats.unlockedAccessories.push("detective_hat");
+    }
+    if (newLevel >= 6 && !this.stats.unlockedAccessories.includes("wizard_hat")) {
+      this.stats.unlockedAccessories.push("wizard_hat");
+    }
+    if (newLevel >= 7 && !this.stats.unlockedAccessories.includes("golden_crown")) {
+      this.stats.unlockedAccessories.push("golden_crown");
+    }
+    if (newLevel >= 8 && !this.stats.unlockedAccessories.includes("sunglasses")) {
+      this.stats.unlockedAccessories.push("sunglasses");
+    }
 
     this.saveStats();
 
@@ -164,7 +236,8 @@ export class XPManager {
 
     if (leveledUp) {
       eventBus.emit("pet:action", { type: "state", payload: "happy" });
-      eventBus.emit("pet:say", { text: `Təbriklər! Səviyyə ${newLevel} oldun!` });
+      const rawMsg = i18n.t()?.petHub?.levelUpMsg || "Level {level}!";
+      eventBus.emit("pet:say", { text: rawMsg.replace("{level}", String(newLevel)) });
     }
 
     return { gained: amount, totalXP: this.stats.totalXP, level: newLevel, leveledUp };
@@ -198,15 +271,84 @@ export class XPManager {
     return this.stats.equippedAccessory || "none";
   }
 
+  public getCoins(): number {
+    return this.stats.coins ?? 0;
+  }
+
+  public addCoins(amount: number): number {
+    if (amount <= 0) return this.stats.coins;
+    this.stats.coins += amount;
+    this.saveStats();
+    eventBus.emit("shop:coins-updated", { coins: this.stats.coins });
+    return this.stats.coins;
+  }
+
+  public advanceQuest(id: string, delta: number = 1): void {
+    const q = this.stats.dailyQuests.find((x) => x.id === id);
+    if (!q || q.completed) return;
+    q.progress = Math.min(q.target, q.progress + delta);
+    if (q.progress >= q.target) {
+      q.completed = true;
+      this.stats.coins += q.rewardCoins;
+      eventBus.emit("shop:coins-updated", { coins: this.stats.coins });
+      eventBus.emit("pet:say", { text: `+${q.rewardCoins} Coin!` });
+    }
+    this.saveStats();
+  }
+
+  public buyShopItem(itemId: string): { ok: boolean; reason?: string } {
+    const item = SHOP_CATALOG.find((x) => x.id === itemId);
+    if (!item) return { ok: false, reason: "Item not found" };
+    if (this.stats.unlockedShopItems.includes(itemId) || this.stats.unlockedAccessories.includes(itemId)) {
+      return { ok: true };
+    }
+    if (this.stats.coins < item.cost) {
+      return { ok: false, reason: "Coin çatmır" };
+    }
+    this.stats.coins -= item.cost;
+    this.stats.unlockedShopItems.push(itemId);
+    if (item.kind === "accessory" && !this.stats.unlockedAccessories.includes(itemId)) {
+      this.stats.unlockedAccessories.push(itemId);
+    }
+    if (item.kind === "theme") {
+      this.stats.activeTheme = itemId;
+    }
+    this.saveStats();
+    eventBus.emit("shop:coins-updated", { coins: this.stats.coins });
+    return { ok: true };
+  }
+
+  public setTheme(themeId: string): void {
+    if (themeId === "default" || this.stats.unlockedShopItems.includes(themeId)) {
+      this.stats.activeTheme = themeId;
+      this.saveStats();
+    }
+  }
+
+  public isShopItemUnlocked(itemId: string): boolean {
+    return this.stats.unlockedShopItems.includes(itemId) || this.stats.unlockedAccessories.includes(itemId);
+  }
+
   private initListeners(): void {
     eventBus.on("timer:focus-completed", (data: any) => {
       const durationSec = data?.durationSec || 1500;
       const mins = Math.max(1, Math.round(durationSec / 60));
       this.recordPomodoro(mins);
+      this.advanceQuest("quest_focus", 1);
     });
 
     eventBus.on("chat:message-sent", () => {
       this.addXP(5, "Aktiv söhbət");
+    });
+
+    eventBus.on("pet:star-caught", () => {
+      this.advanceQuest("quest_play", 1);
+    });
+
+    eventBus.on("typing:milestone", (data: any) => {
+      if (data?.streak) {
+        this.advanceQuest("quest_typing", data.streak);
+      }
     });
   }
 }
