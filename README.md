@@ -107,8 +107,6 @@ Pre-built release packages are available on the [GitHub Releases page](https://g
 | File | Platform | Size | SHA-256 |
 | :--- | :--- | :--- | :--- |
 | `Mintu_0.2.6_x64-setup.exe` | Windows x64 Installer (Recommended) | 5.52 MiB (`5,789,070` bytes) | `EEADB7D14BABC1953C9E7AAA6778D8C31EA50D7DD3793FC753518A3A6BD71AB3` |
-| `Mintu-v0.2.6-portable.zip` | Windows x64 Portable ZIP | 7.76 MiB (`8,138,080` bytes) | `0B1FFFB813AF10402F1ADCBEE9CD74FA818B3D15A995179038008F7672032580` |
-| `mintu.exe` | Windows x64 Standalone EXE | 26.97 MiB (`28,278,927` bytes) | `47EFF9033A0E3200A804342D3220E8327DA064F52E5B19A47F2BAD1D4A62B503` |
 | `Mintu-v0.2.6-macOS.zip` | macOS Source & Build Kit (Apple Silicon & Intel) | 1.04 MiB (`1,091,342` bytes) | `5A72ADB10D20BC197413C4BB6D444C74E282C3435CD8C4C5DB418396E8435721` |
 
 For macOS users: download `Mintu-v0.2.6-macOS.zip`, unzip it, and run `build-macos.command` (see [MACOS_BUILD_GUIDE.md](MACOS_BUILD_GUIDE.md) for details).
